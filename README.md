@@ -2,6 +2,8 @@
 
 # mglaroute VPN Server
 
+<img src="./docs/assets/mglaroute_server_character.gif" alt="Wired" height="256">
+
 Self-hosted control plane for VPN subscriptions: import, probe, rank, and serve server feeds.
 
 ![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-3c873a?style=flat-square)
@@ -116,43 +118,43 @@ pnpm --filter mglaroute-vpn-server-frontend lint
 4. Review results under **Servers** and **Anycast**; filter by protocol, reachability, service IDs, anycast, and search.
 5. Copy the public feed URL from the panel. The feed includes only `present` profiles from subscriptions with `status=active AND enabled=true`.
 
-| Route | Purpose |
-|---|---|
-| `/setup` | One-time admin creation |
-| `/login` | JWT login |
-| `/` | Dashboard |
-| `/subscriptions` | Subscription CRUD and manual fetch |
-| `/online-services` | Service profiles and test URLs |
-| `/servers` | Filtered server table |
-| `/anycast` | Anycast score overview |
-| `/settings` | Scanner settings |
+| Route              | Purpose                            |
+| ------------------ | ---------------------------------- |
+| `/setup`           | One-time admin creation            |
+| `/login`           | JWT login                          |
+| `/`                | Dashboard                          |
+| `/subscriptions`   | Subscription CRUD and manual fetch |
+| `/online-services` | Service profiles and test URLs     |
+| `/servers`         | Filtered server table              |
+| `/anycast`         | Anycast score overview             |
+| `/settings`        | Scanner settings                   |
 
 ## API
 
 All endpoints use the `/api` prefix. JSON responses are wrapped as `{ ok, code?, message?, data? }`; the frontend unwraps `data`. Public endpoints are marked below; everything else needs `Authorization: Bearer <token>`.
 
-| Method | Path | Access | Description |
-|---|---|---|---|
-| `GET` | `/api/health` | Public | Health check |
-| `GET` | `/api/auth/first-run` | Public | Whether setup is still needed |
-| `POST` | `/api/auth/setup` | Public | Create first admin (once) |
-| `POST` | `/api/auth/login` | Public | Issue JWT |
-| `GET` | `/api/feed` | Public | Raw subscription links or JSON details |
-| `GET` | `/api/auth/me` | JWT | Current user |
-| `GET`, `POST` | `/api/subscriptions` | JWT | List / create subscriptions |
-| `GET`, `PUT`, `DELETE` | `/api/subscriptions/:id` | JWT | Read / update / delete subscription |
-| `POST` | `/api/subscriptions/:id/fetch` | JWT | Fetch and parse a subscription now |
-| `GET` | `/api/profiles`, `/api/profiles/:id` | JWT | Profile list / detail |
-| `GET` | `/api/profiles/subscription/:subscriptionId` | JWT | Profiles for one subscription |
-| `GET`, `POST` | `/api/online-services` | JWT | List / create services |
-| `GET` | `/api/online-services/enabled` | JWT | Enabled services only |
-| `GET`, `PUT`, `DELETE` | `/api/online-services/:id` | JWT | Service detail / update / delete |
-| `GET`, `PUT` | `/api/settings` | JWT | Scanner settings singleton |
-| `POST` | `/api/scanner/run` | JWT | Trigger a scan (fire-and-forget) |
-| `GET` | `/api/scanner/status` | JWT | Last scan state and result |
-| `GET` | `/api/servers` | JWT | Filtered, sorted, paginated servers |
-| `GET` | `/api/servers/anycast` | JWT | Anycast score list |
-| `GET` | `/api/servers/:id/anycast` | JWT | Anycast detail for one profile |
+| Method                 | Path                                         | Access | Description                            |
+| ---------------------- | -------------------------------------------- | ------ | -------------------------------------- |
+| `GET`                  | `/api/health`                                | Public | Health check                           |
+| `GET`                  | `/api/auth/first-run`                        | Public | Whether setup is still needed          |
+| `POST`                 | `/api/auth/setup`                            | Public | Create first admin (once)              |
+| `POST`                 | `/api/auth/login`                            | Public | Issue JWT                              |
+| `GET`                  | `/api/feed`                                  | Public | Raw subscription links or JSON details |
+| `GET`                  | `/api/auth/me`                               | JWT    | Current user                           |
+| `GET`, `POST`          | `/api/subscriptions`                         | JWT    | List / create subscriptions            |
+| `GET`, `PUT`, `DELETE` | `/api/subscriptions/:id`                     | JWT    | Read / update / delete subscription    |
+| `POST`                 | `/api/subscriptions/:id/fetch`               | JWT    | Fetch and parse a subscription now     |
+| `GET`                  | `/api/profiles`, `/api/profiles/:id`         | JWT    | Profile list / detail                  |
+| `GET`                  | `/api/profiles/subscription/:subscriptionId` | JWT    | Profiles for one subscription          |
+| `GET`, `POST`          | `/api/online-services`                       | JWT    | List / create services                 |
+| `GET`                  | `/api/online-services/enabled`               | JWT    | Enabled services only                  |
+| `GET`, `PUT`, `DELETE` | `/api/online-services/:id`                   | JWT    | Service detail / update / delete       |
+| `GET`, `PUT`           | `/api/settings`                              | JWT    | Scanner settings singleton             |
+| `POST`                 | `/api/scanner/run`                           | JWT    | Trigger a scan (fire-and-forget)       |
+| `GET`                  | `/api/scanner/status`                        | JWT    | Last scan state and result             |
+| `GET`                  | `/api/servers`                               | JWT    | Filtered, sorted, paginated servers    |
+| `GET`                  | `/api/servers/anycast`                       | JWT    | Anycast score list                     |
+| `GET`                  | `/api/servers/:id/anycast`                   | JWT    | Anycast detail for one profile         |
 
 The feed returns a **raw body**, not the standard envelope:
 
@@ -167,12 +169,12 @@ Supported feed/query filters include `search`, `protocol`, `reachable`, `anycast
 
 Copy [.env.example](.env.example) to `.env`. The backend reads `.env.local` then `.env`; the frontend uses `VITE_API_URL` at build time.
 
-| Group | Variables | Notes |
-|---|---|---|
-| Database | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SYNCHRONIZE`, `DB_LOGGING`, `DB_SSL` | Defaults: `localhost:5432`, user/db `mglaroute`. `DB_SYNCHRONIZE=true` for dev, `false` for prod. |
-| Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB` | Defaults: `localhost:6379`, db `0`. |
-| App | `TZ`, `PORT`, `JWT_SECRET`, `FRONTEND_URL` | `PORT=3000`; `FRONTEND_URL` must be the exact panel origin. |
-| Compose / routing | `BACKEND_PORT`, `FRONTEND_PORT`, `VITE_API_URL`, `COMMON_DOMAIN`, `PANEL_SUBDOMAIN`, `BACKEND_SUBDOMAIN`, `CADDY_PORT` | Used by the multi-stage Dockerfile, Vite build, and Caddy templates. |
+| Group             | Variables                                                                                                              | Notes                                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Database          | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SYNCHRONIZE`, `DB_LOGGING`, `DB_SSL`                    | Defaults: `localhost:5432`, user/db `mglaroute`. `DB_SYNCHRONIZE=true` for dev, `false` for prod. |
+| Redis             | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_DB`                                                               | Defaults: `localhost:6379`, db `0`.                                                               |
+| App               | `TZ`, `PORT`, `JWT_SECRET`, `FRONTEND_URL`                                                                             | `PORT=3000`; `FRONTEND_URL` must be the exact panel origin.                                       |
+| Compose / routing | `BACKEND_PORT`, `FRONTEND_PORT`, `VITE_API_URL`, `COMMON_DOMAIN`, `PANEL_SUBDOMAIN`, `BACKEND_SUBDOMAIN`, `CADDY_PORT` | Used by the multi-stage Dockerfile, Vite build, and Caddy templates.                              |
 
 > [!IMPORTANT]
 > Set a strong `JWT_SECRET` and DB/Redis passwords before exposing the service. Never commit `.env`.
@@ -197,22 +199,23 @@ Default hosts used here are `admin.mglaroute.ashen-hermit.space` (panel) and `ap
 
 ## Development
 
-| Command | Description |
-|---|---|
-| `pnpm dev` | Backend watch + Vite dev server |
-| `pnpm backend:dev` | Backend only |
-| `pnpm frontend:dev` | Frontend only |
-| `pnpm xray:download` | Download pinned xray-core into `backend/bin/` |
-| `pnpm --filter mglaroute-vpn-server-backend test` | Backend unit tests |
-| `pnpm --filter mglaroute-vpn-server-backend test:xray` | xray download/probe utility tests |
-| `pnpm --filter mglaroute-vpn-server-frontend lint` | Frontend lint |
-| `pnpm --filter mglaroute-vpn-server-frontend build` | Frontend type-check + production build |
+| Command                                                | Description                                   |
+| ------------------------------------------------------ | --------------------------------------------- |
+| `pnpm dev`                                             | Backend watch + Vite dev server               |
+| `pnpm backend:dev`                                     | Backend only                                  |
+| `pnpm frontend:dev`                                    | Frontend only                                 |
+| `pnpm xray:download`                                   | Download pinned xray-core into `backend/bin/` |
+| `pnpm --filter mglaroute-vpn-server-backend test`      | Backend unit tests                            |
+| `pnpm --filter mglaroute-vpn-server-backend test:xray` | xray download/probe utility tests             |
+| `pnpm --filter mglaroute-vpn-server-frontend lint`     | Frontend lint                                 |
+| `pnpm --filter mglaroute-vpn-server-frontend build`    | Frontend type-check + production build        |
 
 The xray version is pinned in `backend/scripts/xray-assets.mjs` and verified by SHA-256 on download. `XRAY_VERSION` and `XRAY_DOWNLOAD_URL` can override local downloads; the Docker build uses the pinned value.
 
 ## Limitations
 
 > [!WARNING]
+>
 > - Schema is managed by TypeORM `synchronize` in dev. There is no migrations directory yet; with `DB_SYNCHRONIZE=false`, apply schema changes manually before upgrading.
 > - The production compose file publishes PostgreSQL and Redis ports to the host for local access. Restrict firewall access or remove those port mappings.
 > - `anycastMinSamples` remains in the API/DB for compatibility but is unused. Region/country detection is intentionally out of scope.
