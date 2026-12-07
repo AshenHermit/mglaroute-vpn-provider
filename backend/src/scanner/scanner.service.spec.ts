@@ -5,6 +5,7 @@ import { SubscriptionStatus } from '../subscriptions/subscription.entity';
 import { AnycastService } from './anycast.service';
 import { computeServicesFingerprint } from './service-fingerprint';
 import { ScannerService } from './scanner.service';
+import { XraySessionError } from './xray-delay.service';
 
 const SUB_ID = 'sub-1';
 const PROXY = { protocol: 'http', host: '127.0.0.1', port: 1080 } as const;
@@ -273,7 +274,7 @@ describe('ScannerService', () => {
     }));
   });
 
-  it('continues with the next profile after one profile throws', async () => {
+  it('continues with the next profile when an unexpected error propagates', async () => {
     const h = harness();
     h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
     h.profilesRepo.find.mockResolvedValue([
@@ -441,5 +442,75 @@ describe('ScannerService', () => {
     expect(saved.servicesFingerprint).toBe(fingerprintOf(services));
     expect(h.serviceCheck.check.mock.calls[0][1]).toEqual(PROXY);
     expect(h.serviceCheck.check.mock.calls[0][1]).not.toHaveProperty('proxy', false);
+  });
+
+  it('retries the whole xray session until probe succeeds after core crashes', async () => {
+    const h = harness();
+    h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
+    h.profilesRepo.find.mockResolvedValue([fixture()]);
+    h.xrayDelay.probeDelay
+      .mockRejectedValueOnce(new XraySessionError('core died'))
+      .mockRejectedValueOnce(new XraySessionError('core died'));
+
+    await h.service.runScan();
+
+    expect(h.xrayDelay.withProxy).toHaveBeenCalledTimes(3);
+    const saved = storedProfile(h);
+    expect(saved.lastLatencyMs).toBe(42);
+    expect(saved.lastReachable).toBe(true);
+  });
+
+  it('retries when the core dies during service URL checks', async () => {
+    const h = harness();
+    h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
+    h.profilesRepo.find.mockResolvedValue([fixture()]);
+    h.onlineRepo.find.mockResolvedValue([onlineService('svc-1', ['https://a.test/'])]);
+    h.serviceCheck.check
+      .mockRejectedValueOnce(new XraySessionError('core died mid-check'))
+      .mockResolvedValueOnce(new Set(['https://a.test/']));
+
+    await h.service.runScan();
+
+    expect(h.serviceCheck.check).toHaveBeenCalledTimes(2);
+    expect(storedProfile(h).serviceIds).toEqual(['svc-1']);
+  });
+
+  it('keeps last known state when all three attempts hit a dead core', async () => {
+    const h = harness();
+    const original = fixture({
+      lastLatencyMs: 77,
+      lastReachable: true,
+      serviceIds: ['svc-1'],
+      servicesCheckedAt: new Date('2026-01-01T00:00:00Z'),
+    });
+    h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
+    h.profilesRepo.find.mockResolvedValue([original]);
+    h.xrayDelay.probeDelay.mockRejectedValue(new XraySessionError('core dead'));
+
+    await h.service.runScan();
+
+    expect(h.xrayDelay.withProxy).toHaveBeenCalledTimes(3);
+    const saved = storedProfile(h);
+    expect(saved).toBeDefined();
+    expect(saved.lastLatencyMs).toBe(77);
+    expect(saved.lastReachable).toBe(true);
+    expect(saved.serviceIds).toEqual(['svc-1']);
+    expect(saved.servicesCheckedAt).toEqual(new Date('2026-01-01T00:00:00Z'));
+    expect(saved.lastScannedAt).toBeInstanceOf(Date);
+    expect(h.profilesRepo.save).toHaveBeenCalledTimes(1);
+    expect(h.anycast.applyScore).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a genuine empty service-check result', async () => {
+    const h = harness();
+    h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
+    h.profilesRepo.find.mockResolvedValue([fixture()]);
+    h.onlineRepo.find.mockResolvedValue([onlineService('svc-1', ['https://a.test/'])]);
+    h.serviceCheck.check.mockResolvedValue(new Set());
+
+    await h.service.runScan();
+
+    expect(h.serviceCheck.check).toHaveBeenCalledTimes(1);
+    expect(storedProfile(h).serviceIds).toEqual([]);
   });
 });

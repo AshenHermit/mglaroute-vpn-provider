@@ -64,8 +64,9 @@ frontend/
    — GET every enabled service URL through that same proxy. A service counts as
    reachable only when ALL its test URLs return 2xx (403/404/5xx fail; empty URL
    list never reachable). Store only reachable service IDs plus timestamp and
-   fingerprint. No OS-proxy fallback. On xray/session failure keep the previous
-   result and retry next scan; a later unreachable scan does not clear it.
+   fingerprint. No OS-proxy fallback. On xray/session failure retry the whole
+   session up to 3 times; if all attempts fail keep the previous result and
+   retry next scan; a later unreachable scan does not clear it.
 4. resolve DNS of profile address → record resolved IP
 5. upsert `scan_results`, update `profiles` (last_latency, last_seen,
    serviceIds/servicesCheckedAt/servicesFingerprint, resolved_ips), and feed the

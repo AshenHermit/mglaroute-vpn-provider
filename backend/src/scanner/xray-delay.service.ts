@@ -17,6 +17,14 @@ export interface DelayProxy {
   port: number;
 }
 
+/** Local xray core died or stopped accepting proxy connections. Not a server verdict. */
+export class XraySessionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'XraySessionError';
+  }
+}
+
 @Injectable()
 export class XrayDelayService {
   private readonly logger = new Logger(XrayDelayService.name);
@@ -76,6 +84,7 @@ export class XrayDelayService {
       return await callback({ protocol: 'http', host: '127.0.0.1', port });
     } catch (error: any) {
       this.logger.debug(`xray session failed: ${error?.message || error}`);
+      if (error instanceof XraySessionError) throw error;
       return null;
     } finally {
       if (child && !child.killed) child.kill();
@@ -87,11 +96,16 @@ export class XrayDelayService {
     const samples: number[] = [];
     for (let attempt = 0; attempt < 2; attempt++) {
       const before = Date.now();
-      const response = await axios.get(PING_URL, {
-        proxy,
-        timeout: timeoutMs,
-        validateStatus: () => true,
-      });
+      let response;
+      try {
+        response = await axios.get(PING_URL, {
+          proxy,
+          timeout: timeoutMs,
+          validateStatus: () => true,
+        });
+      } catch (error) {
+        throw new XraySessionError((error as Error)?.message ?? String(error));
+      }
       const after = Date.now();
       if (response.status === 204 || response.status === 200) samples.push(after - before);
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, INTER_REQUEST_DELAY_MS));
