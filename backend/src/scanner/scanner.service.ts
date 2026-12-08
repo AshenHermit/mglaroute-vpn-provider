@@ -14,7 +14,10 @@ import { LatencyService } from './latency.service';
 import { ServiceCheckService } from './service-check.service';
 import { computeServicesFingerprint } from './service-fingerprint';
 import { AnycastService } from './anycast.service';
-import { XrayDelayService } from './xray-delay.service';
+import { XrayDelayService, XraySessionError } from './xray-delay.service';
+
+const XRAY_RETRY_ATTEMPTS = 3;
+const XRAY_RETRY_DELAY_MS = 100;
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { ProfilesService } from '../profiles/profiles.service';
 import { SettingsService } from '../settings/settings.service';
@@ -173,13 +176,38 @@ export class ScannerService {
       const due = !profile.servicesCheckedAt || profile.servicesFingerprint !== fingerprint
         || Date.now() - checkedAt >= expirationMs;
 
-      const session = await this.xrayDelayService.withProxy(profile, timeoutMs, async (proxy) => {
-        const delay = await this.xrayDelayService.probeDelay(proxy, timeoutMs);
-        if (delay === null || !due) return { delay, okUrls: null as Set<string> | null };
-        const allUrls = onlineServices.flatMap((service) => service.testUrls || []);
-        const okUrls = await this.serviceCheckService.check(allUrls, proxy, timeoutMs);
-        return { delay, okUrls };
-      });
+      let session: { delay: number | null; okUrls: Set<string> | null } | null = null;
+      for (let attempt = 0; attempt < XRAY_RETRY_ATTEMPTS; attempt++) {
+        try {
+          session = await this.xrayDelayService.withProxy(profile, timeoutMs, async (proxy) => {
+            const delay = await this.xrayDelayService.probeDelay(proxy, timeoutMs);
+            if (delay === null || !due) return { delay, okUrls: null as Set<string> | null };
+            const allUrls = onlineServices.flatMap((service) => service.testUrls || []);
+            const okUrls = await this.serviceCheckService.check(allUrls, proxy, timeoutMs);
+            return { delay, okUrls };
+          });
+          if (session === null) throw new XraySessionError('xray session unavailable');
+          break;
+        } catch (error) {
+          const exhausted = attempt === XRAY_RETRY_ATTEMPTS - 1;
+          if (!(error instanceof XraySessionError) || exhausted) {
+            if (error instanceof XraySessionError) {
+              this.logger.warn(`Xray session failed for ${profile.id} after ${XRAY_RETRY_ATTEMPTS} attempts; keeping last known state`);
+              profile.lastScannedAt = new Date();
+              await this.profilesRepository.save(profile);
+              return {
+                profileId: profile.id,
+                latency: null,
+                reachable: profile.lastReachable ?? null,
+                resolvedIp: null,
+                sessionError: true,
+              };
+            }
+            throw error;
+          }
+          await new Promise((resolve) => setTimeout(resolve, XRAY_RETRY_DELAY_MS));
+        }
+      }
 
       if (session !== null) {
         latency = session.delay;

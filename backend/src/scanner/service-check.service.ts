@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import axios from 'axios';
-import { DelayProxy } from './xray-delay.service';
+import { DelayProxy, XraySessionError } from './xray-delay.service';
+
+const SESSION_ERROR_PATTERN = /ECONNRESET|ECONNREFUSED|ERR_PROXY|socket hang up|network/i;
 
 @Injectable()
 export class ServiceCheckService {
@@ -14,7 +16,13 @@ export class ServiceCheckService {
             validateStatus: () => true,
           });
           return response.status >= 200 && response.status < 300 ? url : null;
-        } catch {
+        } catch (error) {
+          const code = (error as { code?: string })?.code || '';
+          const message = (error as Error)?.message ?? '';
+          if (error instanceof XraySessionError || SESSION_ERROR_PATTERN.test(code)
+            || SESSION_ERROR_PATTERN.test(message)) {
+            throw new XraySessionError((error as Error)?.message ?? String(error));
+          }
           return null;
         }
       }),

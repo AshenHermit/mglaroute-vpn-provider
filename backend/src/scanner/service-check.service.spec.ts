@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { XraySessionError } from './xray-delay.service';
 import { ServiceCheckService } from './service-check.service';
 
 const proxy = { protocol: 'http', host: '127.0.0.1', port: 1080 } as const;
@@ -23,7 +24,7 @@ describe('ServiceCheckService', () => {
         'https://missing.test': 404,
         'https://broken.test': 500,
       };
-      if (url === 'https://network-error.test') return Promise.reject(new Error('ECONNRESET'));
+      if (url === 'https://network-error.test') return Promise.reject(new Error('invalid URL'));
       return Promise.resolve({ status: statuses[url], data: '' });
     });
 
@@ -55,6 +56,18 @@ describe('ServiceCheckService', () => {
       expect(typeof config.validateStatus).toBe('function');
       expect(config.validateStatus(403)).toBe(true);
     }
+  });
+
+  it('rejects with XraySessionError when the proxy connection fails mid-check', async () => {
+    getSpy.mockRejectedValueOnce(Object.assign(new Error('tunnel failed'), { code: 'ERR_PROXY_CONNECTION_FAILED' }));
+
+    await expect(service.check(['https://a.test'], proxy, 2500)).rejects.toBeInstanceOf(XraySessionError);
+  });
+
+  it('rejects on a message-only proxy drop without an error code', async () => {
+    getSpy.mockRejectedValueOnce(new Error('socket hang up'));
+
+    await expect(service.check(['https://a.test'], proxy, 2500)).rejects.toBeInstanceOf(XraySessionError);
   });
 
   it('makes no requests for an empty URL list', async () => {

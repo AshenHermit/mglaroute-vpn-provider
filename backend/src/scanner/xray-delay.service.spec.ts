@@ -4,7 +4,7 @@ import * as net from 'node:net';
 import * as fs from 'node:fs';
 import axios from 'axios';
 import { Profile, Protocol } from '../profiles/profile.entity';
-import { XrayDelayService } from './xray-delay.service';
+import { XrayDelayService, XraySessionError } from './xray-delay.service';
 
 function makeProfile(overrides: Partial<Profile> = {}): Profile {
   return {
@@ -103,6 +103,22 @@ describe('XrayDelayService', () => {
       timeout: 5000,
     });
     expect(connectSpy).toHaveBeenCalled();
+  });
+
+  it('withProxy propagates XraySessionError from the callback so the scanner can retry', async () => {
+    const sessionError = new XraySessionError('core died during callback');
+
+    await expect(service.withProxy(makeProfile(), 5000, async () => {
+      throw sessionError;
+    })).rejects.toBe(sessionError);
+    expect(kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a proxy/session error when the core dies during a ping', async () => {
+    getSpy.mockRejectedValueOnce(Object.assign(new Error('connect ECONNRESET'), { code: 'ECONNRESET' }));
+
+    await expect(service.probeDelay({ protocol: 'http', host: '127.0.0.1', port: 4321 }, 5000))
+      .rejects.toBeInstanceOf(XraySessionError);
   });
 
   it('reports binary availability', () => {
