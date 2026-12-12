@@ -1,0 +1,136 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pr-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Установить зависимости
+        run: pnpm install --frozen-lockfile
+
+      - name: Тесты бэкенда (jest)
+        run: pnpm --filter mglaroute-vpn-server-backend test
+
+      - name: Тесты xray-утилит
+        run: pnpm --filter mglaroute-vpn-server-backend test:xray
+
+      - name: Тест dev-runner
+        run: node --test scripts/dev.test.mjs
+
+  frontend:
+    name: Frontend build & lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Установить зависимости
+        run: pnpm install --frozen-lockfile
+
+      - name: Сборка и типы фронтенда
+        run: |
+          set -euo pipefail
+          VITE_API_URL=https://api.example.test pnpm --filter mglaroute-vpn-server-frontend build
+          grep -RqF 'https://api.example.test' frontend/dist/assets
+
+      - name: Линтер фронтенда
+        run: pnpm --filter mglaroute-vpn-server-frontend lint
+
+  smoke:
+    name: Smoke (health)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mglaroute
+          POSTGRES_USER: mglaroute
+          POSTGRES_PASSWORD: mglaroute
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mglaroute -d mglaroute"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: mglaroute
+      DB_PASSWORD: mglaroute
+      DB_NAME: mglaroute
+      DB_SYNCHRONIZE: 'true'
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      JWT_SECRET: ci-smoke-secret-not-for-production
+      FRONTEND_URL: http://localhost:5173
+      PORT: 3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Установить зависимости
+        run: pnpm install --frozen-lockfile
+
+      - name: Сборка бэкенда
+        run: |
+          set -euo pipefail
+          pnpm --filter mglaroute-vpn-server-backend build
+          test -f backend/dist/main.js
+
+      - name: Smoke — GET /api/health
+        run: |
+          set -euo pipefail
+          node backend/dist/main.js > smoke.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat smoke.log || true' EXIT
+          body=''
+          for i in $(seq 1 30); do
+            if body=$(curl -fsS http://127.0.0.1:3000/api/health 2>/dev/null); then
+              break
+            fi
+            sleep 2
+          done
+          echo "$body"
+          test -n "$body"
+          echo "$body" | grep -q '"ok"'
+          echo "$body" | grep -q '"status":"ok"'
