@@ -1,10 +1,15 @@
 import axios from 'axios';
+import { Readable } from 'stream';
 import { XraySessionError } from './xray-delay.service';
 import { ServiceCheckService } from './service-check.service';
 
 const proxy = { protocol: 'http', host: '127.0.0.1', port: 1080 } as const;
 
-describe('ServiceCheckService', () => {
+function streamResponse(status: number, chunks: Buffer[]) {
+  return Promise.resolve({ status, data: Readable.from(chunks), headers: {} });
+}
+
+describe('ServiceCheckService.checkServiceProfile', () => {
   let service: ServiceCheckService;
   let getSpy: jest.SpyInstance;
 
@@ -12,68 +17,103 @@ describe('ServiceCheckService', () => {
     service = new ServiceCheckService();
     getSpy = jest.spyOn(axios, 'get');
   });
-
   afterEach(() => jest.restoreAllMocks());
 
-  it('keeps only URLs whose response status is 2xx', async () => {
-    getSpy.mockImplementation((url: string) => {
-      const statuses: Record<string, number> = {
-        'https://ok.test': 200,
-        'https://no-content.test': 204,
-        'https://forbidden.test': 403,
-        'https://missing.test': 404,
-        'https://broken.test': 500,
-      };
-      if (url === 'https://network-error.test') return Promise.reject(new Error('invalid URL'));
-      return Promise.resolve({ status: statuses[url], data: '' });
-    });
-
-    const result = await service.check(
-      [
-        'https://ok.test',
-        'https://no-content.test',
-        'https://forbidden.test',
-        'https://missing.test',
-        'https://broken.test',
-        'https://network-error.test',
-      ],
-      proxy,
-      1000,
-    );
-
-    expect([...result].sort()).toEqual(['https://no-content.test', 'https://ok.test']);
+  it('status-only pass at bodyBytes 0 returns reachable + latency', async () => {
+    getSpy.mockImplementation(() => streamResponse(200, [Buffer.from('x')]));
+    const r = await service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] }], proxy, 1000);
+    expect(r.reachable).toBe(true);
+    expect(r.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(r.failureCode).toBeNull();
   });
 
-  it('sends every request through the supplied proxy with status inspection enabled', async () => {
-    getSpy.mockResolvedValue({ status: 200, data: '' });
+  it('short body -> body_too_short', async () => {
+    getSpy.mockImplementation(() => streamResponse(200, [Buffer.from('abc')]));
+    const r = await service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 10, acceptedCodes: [] }], proxy, 1000);
+    expect(r).toMatchObject({ reachable: false, failureCode: 'body_too_short' });
+  });
 
-    await service.check(['https://a.test', 'https://b.test'], proxy, 2500);
-
-    expect(getSpy).toHaveBeenCalledTimes(2);
-    for (const [, config] of getSpy.mock.calls) {
-      expect(config.proxy).toBe(proxy);
-      expect(config.timeout).toBe(2500);
-      expect(typeof config.validateStatus).toBe('function');
-      expect(config.validateStatus(403)).toBe(true);
+  it('exact bytes pass; stops early (does not drain whole stream)', async () => {
+    let pulled = 0;
+    async function* gen() {
+      for (let i = 0; i < 10; i++) { pulled++; yield Buffer.alloc(10); }
     }
+    getSpy.mockImplementation(() => Promise.resolve({ status: 200, data: Readable.from(gen()), headers: {} }));
+    const r = await service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 20, acceptedCodes: [] }], proxy, 1000);
+    expect(r.reachable).toBe(true);
+    expect(pulled).toBeLessThan(10);
   });
 
-  it('rejects with XraySessionError when the proxy connection fails mid-check', async () => {
-    getSpy.mockRejectedValueOnce(Object.assign(new Error('tunnel failed'), { code: 'ERR_PROXY_CONNECTION_FAILED' }));
-
-    await expect(service.check(['https://a.test'], proxy, 2500)).rejects.toBeInstanceOf(XraySessionError);
+  it('custom codes accept listed, reject other 2xx', async () => {
+    getSpy.mockImplementation((_u: string, c: any) => streamResponse(c.__status ?? 200, []));
+    // status baked per-call via mockResolvedValueOnce sequence
+    getSpy.mockReset();
+    getSpy
+      .mockImplementationOnce(() => streamResponse(301, []))
+      .mockImplementationOnce(() => streamResponse(200, []));
+    const ok = await service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [301] }], proxy, 1000);
+    expect(ok.reachable).toBe(true);
+    const no = await service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [301] }], proxy, 1000);
+    expect(no).toMatchObject({ reachable: false, failureCode: 'http_status' });
   });
 
-  it('rejects on a message-only proxy drop without an error code', async () => {
-    getSpy.mockRejectedValueOnce(new Error('socket hang up'));
-
-    await expect(service.check(['https://a.test'], proxy, 2500)).rejects.toBeInstanceOf(XraySessionError);
-  });
-
-  it('makes no requests for an empty URL list', async () => {
-    const result = await service.check([], proxy, 1000);
-
-    expect(result.size).toBe(0);
+  it('empty urls -> empty_urls, no requests', async () => {
+    const r = await service.checkServiceProfile([], proxy, 1000);
+    expect(r).toMatchObject({ reachable: false, failureCode: 'empty_urls' });
     expect(getSpy).not.toHaveBeenCalled();
+  });
+
+  it('first failing url (array order) determines failure code', async () => {
+    getSpy
+      .mockImplementationOnce(() => streamResponse(500, []))
+      .mockImplementationOnce(() => streamResponse(200, [Buffer.from('x')]));
+    const r = await service.checkServiceProfile([
+      { url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] },
+      { url: 'https://b.test', bodyBytes: 100, acceptedCodes: [] },
+    ], proxy, 1000);
+    expect(r.failureCode).toBe('http_status');
+  });
+
+  it('slow body -> timeout', async () => {
+    async function* gen() { await new Promise((r) => setTimeout(r, 200)); yield Buffer.alloc(100); }
+    getSpy.mockImplementation(() => Promise.resolve({ status: 200, data: Readable.from(gen()), headers: {} }));
+    const r = await service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 50, acceptedCodes: [] }], proxy, 30);
+    expect(r).toMatchObject({ reachable: false, failureCode: 'timeout' });
+  });
+
+  it('proxy session error still throws XraySessionError', async () => {
+    getSpy.mockRejectedValueOnce(Object.assign(new Error('tunnel failed'), { code: 'ERR_PROXY_CONNECTION_FAILED' }));
+    await expect(service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] }], proxy, 1000)).rejects.toBeInstanceOf(XraySessionError);
+  });
+
+  it('socket hang up message throws XraySessionError', async () => {
+    getSpy.mockRejectedValueOnce(new Error('socket hang up'));
+    await expect(service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] }], proxy, 1000)).rejects.toBeInstanceOf(XraySessionError);
+  });
+
+  it('non-session request error -> request_failed, latency recorded', async () => {
+    getSpy.mockRejectedValueOnce(new Error('invalid URL'));
+    const r = await service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] }], proxy, 1000);
+    expect(r).toMatchObject({ reachable: false, failureCode: 'request_failed' });
+    expect(typeof r.latencyMs).toBe('number');
+  });
+
+  it('sends proxy + timeout + stream responseType', async () => {
+    getSpy.mockImplementation(() => streamResponse(200, []));
+    await service.checkServiceProfile([{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] }], proxy, 2500);
+    const [, config] = getSpy.mock.calls[0];
+    expect(config.proxy).toBe(proxy);
+    expect(config.timeout).toBe(2500);
+    expect(config.responseType).toBe('stream');
+    expect(config.validateStatus(403)).toBe(true);
   });
 });
