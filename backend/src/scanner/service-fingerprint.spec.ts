@@ -41,6 +41,20 @@ describe('computeServicesFingerprint', () => {
     expect(one).not.toBe(all);
   });
 
+  it('accepts rich testUrls and changes with bodyBytes/codes/settings', () => {
+    const base = [{ id: 'svc-1', testUrls: [{ url: 'https://a.test/', deepProbe: true, customBytes: false, customSuccessCodes: false }] }];
+    const same = computeServicesFingerprint(base as any);
+    const customBytes = computeServicesFingerprint([
+      { id: 'svc-1', testUrls: [{ url: 'https://a.test/', deepProbe: true, customBytes: true, bodyBytes: 10, customSuccessCodes: false }] },
+    ] as any);
+    const legacy = computeServicesFingerprint([{ id: 'svc-1', testUrls: ['https://a.test/'] }] as any);
+    expect(customBytes).not.toBe(same);
+    // legacy strings resolve to same effective params as rich defaults under same global settings
+    expect(legacy).toBe(same);
+    const otherGlobal = computeServicesFingerprint(base as any, { serviceProbeDeepEnabled: true, serviceProbeBodyBytes: 999, serviceSuccessStatusCodes: '' });
+    expect(otherGlobal).not.toBe(same);
+  });
+
   it('returns a stable non-empty value for an empty enabled set', () => {
     const first = computeServicesFingerprint([]);
     const second = computeServicesFingerprint([]);
