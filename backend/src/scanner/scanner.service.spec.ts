@@ -83,6 +83,7 @@ type Harness = {
   xrayDelay: any;
   serviceCheck: any;
   getSpy: jest.SpyInstance;
+  serviceResultRepo: any;
 };
 
 function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
@@ -126,7 +127,14 @@ function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
       serviceCheckExpirationSeconds: 3600,
     }),
   };
-  const serviceCheck = { check: jest.fn().mockResolvedValue(new Set<string>()) };
+  const okUrlSet = { current: new Set<string>() };
+  const serviceCheck = {
+    checkServiceProfile: jest.fn(async (resolved: Array<{ url: string }>) => {
+      const reachable = resolved.length > 0 && resolved.every((r) => okUrlSet.current.has(r.url));
+      return { reachable, latencyMs: 12, failureCode: reachable ? null : 'http_status', message: reachable ? null : 'bad' };
+    }),
+    setOkUrls: (urls: string[]) => { okUrlSet.current = new Set(urls); },
+  };
   const xrayDelay = {
     withProxy: jest.fn(async (_profile: any, _timeout: number, callback: any) => callback(PROXY)),
     probeDelay: jest.fn().mockResolvedValue(42),
@@ -139,11 +147,16 @@ function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
   jest.spyOn(dns.promises, 'resolve4').mockRejectedValue(new Error('ENOTFOUND'));
   jest.spyOn(dns.promises, 'resolve6').mockRejectedValue(new Error('ENOTFOUND'));
 
+  const serviceResultRepo = {
+    create: jest.fn((value: any) => ({ ...value })),
+    save: jest.fn(async (value: any) => value),
+  };
   const service = new ScannerService(
     subscriptionsRepo as any,
     profilesRepo as any,
     onlineRepo as any,
     historyRepo as any,
+    serviceResultRepo as any,
     parser as any,
     latency as any,
     serviceCheck as any,
@@ -156,7 +169,7 @@ function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
 
   return {
     service, subscriptionsRepo, profilesRepo, onlineRepo, historyRepo, parser, latency,
-    anycast, subscriptionsService, settingsService, xrayDelay, serviceCheck, getSpy,
+    anycast, subscriptionsService, settingsService, xrayDelay, serviceCheck, getSpy, serviceResultRepo,
   };
 }
 
@@ -205,7 +218,7 @@ describe('ScannerService', () => {
     h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
     h.profilesRepo.find.mockResolvedValue([fixture()]);
     h.onlineRepo.find.mockResolvedValue(services);
-    h.serviceCheck.check.mockResolvedValue(new Set(['https://a.test/']));
+    h.serviceCheck.setOkUrls(['https://a.test/']);
 
     await h.service.runScan();
 
@@ -232,7 +245,7 @@ describe('ScannerService', () => {
     await h.service.runScan();
 
     expect(h.anycast.applyScore).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), null);
-    expect(h.serviceCheck.check).not.toHaveBeenCalled();
+    expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
   });
 
   it('resets the anycast window when service settings change', async () => {
@@ -257,7 +270,7 @@ describe('ScannerService', () => {
       }),
     ]);
     h.onlineRepo.find.mockResolvedValue(newServices);
-    h.serviceCheck.check.mockResolvedValue(new Set(['https://new.test/']));
+    h.serviceCheck.setOkUrls(['https://new.test/']);
 
     await h.service.runScan();
 
@@ -328,7 +341,7 @@ describe('ScannerService', () => {
     await h.service.runScan();
 
     expect(h.latency.measureLatency).not.toHaveBeenCalled();
-    expect(h.serviceCheck.check).not.toHaveBeenCalled();
+    expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
     expect(h.service.getStatus().lastScanResult.details.some((d: any) => d.latency === null)).toBe(true);
   });
 
@@ -370,7 +383,7 @@ describe('ScannerService', () => {
 
     await h.service.runScan();
 
-    expect(h.serviceCheck.check).not.toHaveBeenCalled();
+    expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
     expect(storedProfile(h).servicesCheckedAt).toEqual(storedCheckedAt);
     expect(storedProfile(h).serviceIds).toEqual(['svc-old']);
     expect(h.historyRepo.save).toHaveBeenCalled();
@@ -392,7 +405,7 @@ describe('ScannerService', () => {
 
     await h.service.runScan();
 
-    expect(h.serviceCheck.check).not.toHaveBeenCalled();
+    expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
     expect(h.historyRepo.save).toHaveBeenCalledWith(expect.objectContaining({ reachable: true }));
   });
 
@@ -404,7 +417,8 @@ describe('ScannerService', () => {
 
     await h.service.runScan();
 
-    expect(h.serviceCheck.check).toHaveBeenCalledWith(['https://a.test/'], PROXY, 1000);
+    expect(h.serviceCheck.checkServiceProfile).toHaveBeenCalledWith(
+      [expect.objectContaining({ url: 'https://a.test/' })], PROXY, 1000);
   });
 
   it('re-checks when a service URL changed', async () => {
@@ -418,7 +432,8 @@ describe('ScannerService', () => {
 
     await h.service.runScan();
 
-    expect(h.serviceCheck.check).toHaveBeenCalledWith(['https://new.test/'], PROXY, 1000);
+    expect(h.serviceCheck.checkServiceProfile).toHaveBeenCalledWith(
+      [expect.objectContaining({ url: 'https://new.test/' })], PROXY, 1000);
   });
 
   it('stores only fully reachable IDs, maps shared URLs to all services and skips empty services', async () => {
@@ -432,7 +447,7 @@ describe('ScannerService', () => {
     h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
     h.profilesRepo.find.mockResolvedValue([fixture()]);
     h.onlineRepo.find.mockResolvedValue(services);
-    h.serviceCheck.check.mockResolvedValue(new Set(['https://a.test/', 'https://c.test/']));
+    h.serviceCheck.setOkUrls(['https://a.test/', 'https://c.test/']);
 
     await h.service.runScan();
 
@@ -440,8 +455,8 @@ describe('ScannerService', () => {
     expect([...saved.serviceIds].sort()).toEqual(['svc-2', 'svc-4']);
     expect(saved.servicesCheckedAt).toBeInstanceOf(Date);
     expect(saved.servicesFingerprint).toBe(fingerprintOf(services));
-    expect(h.serviceCheck.check.mock.calls[0][1]).toEqual(PROXY);
-    expect(h.serviceCheck.check.mock.calls[0][1]).not.toHaveProperty('proxy', false);
+    expect(h.serviceCheck.checkServiceProfile.mock.calls[0][1]).toEqual(PROXY);
+    expect(h.serviceCheck.checkServiceProfile.mock.calls[0][1]).not.toHaveProperty('proxy', false);
   });
 
   it('retries the whole xray session until probe succeeds after core crashes', async () => {
@@ -465,13 +480,13 @@ describe('ScannerService', () => {
     h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
     h.profilesRepo.find.mockResolvedValue([fixture()]);
     h.onlineRepo.find.mockResolvedValue([onlineService('svc-1', ['https://a.test/'])]);
-    h.serviceCheck.check
+    h.serviceCheck.checkServiceProfile
       .mockRejectedValueOnce(new XraySessionError('core died mid-check'))
-      .mockResolvedValueOnce(new Set(['https://a.test/']));
+      .mockResolvedValueOnce({ reachable: true, latencyMs: 5, failureCode: null, message: null });
 
     await h.service.runScan();
 
-    expect(h.serviceCheck.check).toHaveBeenCalledTimes(2);
+    expect(h.serviceCheck.checkServiceProfile).toHaveBeenCalledTimes(2);
     expect(storedProfile(h).serviceIds).toEqual(['svc-1']);
   });
 
@@ -506,11 +521,14 @@ describe('ScannerService', () => {
     h.subscriptionsRepo.find.mockResolvedValue([subscription({ autoUpdateIntervalMinutes: 0 })]);
     h.profilesRepo.find.mockResolvedValue([fixture()]);
     h.onlineRepo.find.mockResolvedValue([onlineService('svc-1', ['https://a.test/'])]);
-    h.serviceCheck.check.mockResolvedValue(new Set());
+    h.serviceCheck.setOkUrls([]);
 
     await h.service.runScan();
 
-    expect(h.serviceCheck.check).toHaveBeenCalledTimes(1);
+    expect(h.serviceCheck.checkServiceProfile).toHaveBeenCalledTimes(1);
     expect(storedProfile(h).serviceIds).toEqual([]);
+    expect(h.serviceResultRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      profileId: 'p-1', serviceProfileId: 'svc-1', reachable: false, failureCode: 'http_status',
+    }));
   });
 });

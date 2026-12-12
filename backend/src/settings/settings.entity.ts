@@ -35,6 +35,15 @@ export class ScannerSettings {
   @Column({ default: 3600 })
   serviceCheckExpirationSeconds: number;
 
+  @Column({ default: true })
+  serviceProbeDeepEnabled: boolean;
+
+  @Column({ default: 32768 })
+  serviceProbeBodyBytes: number;
+
+  @Column({ type: 'varchar', default: '' })
+  serviceSuccessStatusCodes: string;
+
   @CreateDateColumn()
   createdAt: Date;
 

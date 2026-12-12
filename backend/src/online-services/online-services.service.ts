@@ -1,9 +1,16 @@
-import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { OnlineService } from './online-service.entity';
 import { CreateOnlineServiceDto } from './dto/create-online-service.dto';
 import { UpdateOnlineServiceDto } from './dto/update-online-service.dto';
+import { canonicalTestUrls, decodeTestUrls, validateTestUrls } from './service-test-url';
+
+function normalizeTestUrls(raw: unknown) {
+  const errors = validateTestUrls(raw);
+  if (errors.length) throw new BadRequestException(errors.join('; '));
+  return canonicalTestUrls(decodeTestUrls(raw));
+}
 
 @Injectable()
 export class OnlineServicesService implements OnModuleInit {
@@ -18,10 +25,10 @@ export class OnlineServicesService implements OnModuleInit {
 
   private async seedDefaults(): Promise<void> {
     const defaults = [
-      { name: 'YouTube', testUrls: ['https://www.youtube.com'], isDefault: true },
-      { name: 'Discord', testUrls: ['https://discord.com'], isDefault: true },
-      { name: 'Google', testUrls: ['https://www.google.com'], isDefault: true },
-    ];
+      { name: 'YouTube', testUrls: [{ url: 'https://www.youtube.com' }], isDefault: true },
+      { name: 'Discord', testUrls: [{ url: 'https://discord.com' }], isDefault: true },
+      { name: 'Google', testUrls: [{ url: 'https://www.google.com' }], isDefault: true },
+    ].map((d) => ({ ...d, testUrls: canonicalTestUrls(decodeTestUrls(d.testUrls)) }));
 
     for (const defaultService of defaults) {
       const existing = await this.onlineServicesRepository.findOne({ where: { name: defaultService.name } });
@@ -33,7 +40,7 @@ export class OnlineServicesService implements OnModuleInit {
   }
 
   async create(dto: CreateOnlineServiceDto): Promise<OnlineService> {
-    const service = this.onlineServicesRepository.create(dto);
+    const service = this.onlineServicesRepository.create({ ...dto, testUrls: normalizeTestUrls(dto.testUrls) });
     return this.onlineServicesRepository.save(service);
   }
 
@@ -51,7 +58,7 @@ export class OnlineServicesService implements OnModuleInit {
 
   async update(id: string, dto: UpdateOnlineServiceDto): Promise<OnlineService> {
     const service = await this.findOne(id);
-    Object.assign(service, dto);
+    Object.assign(service, dto.testUrls !== undefined ? { ...dto, testUrls: normalizeTestUrls(dto.testUrls) } : dto);
     return this.onlineServicesRepository.save(service);
   }
 

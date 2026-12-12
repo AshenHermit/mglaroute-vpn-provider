@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsNumber, IsOptional, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateSettingsDto {
@@ -47,4 +47,21 @@ export class UpdateSettingsDto {
   @IsInt()
   @Min(1)
   serviceCheckExpirationSeconds?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  serviceProbeDeepEnabled?: boolean;
+
+  @ApiPropertyOptional({ default: 32768 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1048576)
+  serviceProbeBodyBytes?: number;
+
+  @ApiPropertyOptional({ default: '' })
+  @IsOptional()
+  @IsString()
+  serviceSuccessStatusCodes?: string;
 }

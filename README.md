@@ -163,7 +163,7 @@ curl "http://localhost:3000/api/feed?format=subscription&protocol=vless"
 curl "http://localhost:3000/api/feed?format=json&reachable=true&sort=latency_asc&limit=50"
 ```
 
-Supported feed/query filters include `search`, `protocol`, `reachable`, `anycast`, `services` (comma-separated IDs), `sort` (`latency_asc`, `confidence_desc`, `name_asc`, etc.), `page`/`limit` (feed limit `1..1000`, default `200`). Full request/response schemas are in Swagger at `/api/docs`.
+Supported feed/query filters include `search`, `protocol`, `reachable`, `anycast`, `services` (comma-separated IDs), `sort` (`latency_asc`, `confidence_desc`, `name_asc`, etc.), `page`/`limit` (feed limit `1..1000`, default `200`). When `services` is supplied, `latency_asc|latency_desc` sorts by the median latency across the requested services; JSON rows include `serviceDelays` per-service latency. Full request/response schemas are in Swagger at `/api/docs`.
 
 ## Configuration
 

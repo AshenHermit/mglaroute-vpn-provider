@@ -99,7 +99,7 @@ export class Profile {
   @Column({ default: 0 })
   anycastSamples: number;
 
-  @Column({ type: 'jsonb', default: [] })
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   anycastWindow: boolean[];
 
   @Column({ default: true })
@@ -108,7 +108,7 @@ export class Profile {
   @Column({ nullable: true })
   lastScannedAt: Date;
 
-  @Column({ type: 'jsonb', default: [] })
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   serviceIds: string[];
 
   @Column({ type: 'timestamp', nullable: true })
