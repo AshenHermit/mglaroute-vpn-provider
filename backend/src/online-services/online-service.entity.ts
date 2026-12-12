@@ -15,7 +15,7 @@ export class OnlineService {
   @Column({ unique: true })
   name: string;
 
-  @Column({ type: 'jsonb', default: "'[]'::jsonb" })
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   testUrls: ServiceTestUrl[];
 
   @Column({ default: true })
