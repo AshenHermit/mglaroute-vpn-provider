@@ -5,6 +5,8 @@ function makeQb() {
   return {
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
   };
 }
 
@@ -73,6 +75,36 @@ describe('applyServerSort', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'confidence_desc');
     expect(qb.orderBy).toHaveBeenCalledWith('profile.anycastScore', 'DESC', 'NULLS LAST');
+  });
+
+  it('orders by median of requested service delays for latency asc with services', () => {
+    const qb = makeQb();
+    applyServerSort(qb as any, 'latency_asc', ['s1', 's2']);
+    const [expr, dir, nulls] = qb.orderBy.mock.calls[0];
+    expect(expr).toContain('percentile_cont(0.5)');
+    expect(expr).toContain('profile_service_results');
+    expect(dir).toBe('ASC');
+    expect(nulls).toBe('NULLS LAST');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'ASC', 'NULLS LAST');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('profile.id', 'ASC');
+  });
+
+  it('median desc mirrors direction for latency_desc with services', () => {
+    const qb = makeQb();
+    applyServerSort(qb as any, 'latency_desc', ['s1']);
+    expect(qb.orderBy.mock.calls[0][1]).toBe('DESC');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'DESC', 'NULLS LAST');
+  });
+
+  it('ignores services for non-latency sorts and when services empty', () => {
+    const a = makeQb();
+    applyServerSort(a as any, 'name_asc', ['s1']);
+    expect(a.orderBy).toHaveBeenCalledWith('profile.name', 'ASC', 'NULLS LAST');
+    expect(a.addOrderBy).not.toHaveBeenCalled();
+    const b = makeQb();
+    applyServerSort(b as any, 'latency_asc', []);
+    expect(b.orderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'ASC', 'NULLS LAST');
+    expect(b.addOrderBy).not.toHaveBeenCalled();
   });
 
   it('falls back to latency for an unknown sort', () => {

@@ -1,5 +1,22 @@
-import { SelectQueryBuilder } from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Profile } from '../profiles/profile.entity';
+import { ProfileServiceResult } from '../scanner/profile-service-result.entity';
+
+/** profileId -> { serviceId: latencyMs|null } for all result rows of those profiles. */
+export async function serviceDelaysByProfile(
+  repo: Repository<ProfileServiceResult>,
+  profileIds: string[],
+): Promise<Map<string, Record<string, number | null>>> {
+  const result = new Map<string, Record<string, number | null>>();
+  if (!profileIds.length) return result;
+  const rows = await repo.find({ where: { profileId: In(profileIds) } });
+  for (const row of rows) {
+    const delays = result.get(row.profileId) ?? {};
+    delays[row.serviceProfileId] = row.latencyMs ?? null;
+    result.set(row.profileId, delays);
+  }
+  return result;
+}
 
 export interface ServerFilters {
   search?: string;
@@ -46,7 +63,29 @@ export function applyServerFilters(
   }
 }
 
-export function applyServerSort(qb: SelectQueryBuilder<Profile>, sort?: string): void {
+const KNOWN_SORTS = new Set([
+  'latency_asc', 'latency_desc', 'confidence_asc', 'confidence_desc',
+  'name_asc', 'name_desc', 'address_asc', 'address_desc',
+  'port_asc', 'port_desc', 'protocol_asc', 'protocol_desc',
+]);
+
+export function applyServerSort(
+  qb: SelectQueryBuilder<Profile>,
+  sort?: string,
+  services?: string[],
+): void {
+  const isLatencySort = !sort || sort === 'latency_asc' || sort === 'latency_desc' || !KNOWN_SORTS.has(sort);
+  if (isLatencySort && services?.length) {
+    const dir = sort === 'latency_desc' ? 'DESC' : 'ASC';
+    const medianExpr = `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
+      + `FROM profile_service_results r WHERE r."profileId" = profile.id AND r.reachable `
+      + `AND r."serviceProfileId" IN (:...svcMedianIds))`;
+    qb.setParameter('svcMedianIds', services);
+    qb.orderBy(medianExpr, dir, 'NULLS LAST');
+    qb.addOrderBy('profile.lastLatencyMs', dir, 'NULLS LAST');
+    qb.addOrderBy('profile.id', 'ASC');
+    return;
+  }
   switch (sort) {
     case 'latency_desc':
       qb.orderBy('profile.lastLatencyMs', 'DESC', 'NULLS LAST');
