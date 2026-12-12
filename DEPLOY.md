@@ -113,6 +113,12 @@ curl -sI -X OPTIONS \
 
 ## CI/CD
 
+`.github/workflows/pr-checks.yml` runs on every PR to `main` (and manual
+`workflow_dispatch`). Three jobs: `backend-tests` (jest, `test:xray`,
+`scripts/dev.test.mjs`), `frontend` (`build` + `lint`), and `smoke`
+(Postgres 16 + Redis 7 services, backend build, poll `GET /api/health`
+for envelope `ok:true` + `data.status:"ok"`). No secrets, no deploy.
+
 `.github/workflows/deploy.yml` runs on every push to `main` and on manual
 `workflow_dispatch` (input `ref`, default `main`). Two jobs:
 
