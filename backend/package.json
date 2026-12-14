@@ -23,6 +23,7 @@
     "typeorm": "typeorm-ts-node-commonjs",
     "migration:generate": "npm run typeorm -- migration:generate -d src/common/postgres/data-source.ts",
     "migration:run": "npm run typeorm -- migration:run -d src/common/postgres/data-source.ts",
+    "migrate": "node dist/migrations/run.js",
     "migration:revert": "npm run typeorm -- migration:revert -d src/common/postgres/data-source.ts"
   },
   "dependencies": {

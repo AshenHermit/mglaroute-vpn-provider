@@ -211,6 +211,8 @@ main() {
   normalize_env
   validate_env
   compose build --pull
+  log "применяю миграции"
+  compose run --rm --no-deps migrate
   compose up -d --force-recreate --wait
   run $DOCKER image prune -f
   log "готово"

@@ -44,6 +44,26 @@ services:
     networks:
       - mglaroute
 
+  migrate:
+    build:
+      context: .
+      target: backend-prod
+    container_name: mglaroute-migrate-prod
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-mglaroute}
+      DB_PASSWORD: ${DB_PASSWORD:-mglaroute}
+      DB_NAME: ${DB_NAME:-mglaroute}
+      DB_SYNCHRONIZE: "false"
+    command: ["node", "backend/dist/migrations/run.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - mglaroute
+
   backend:
     build:
       context: .
