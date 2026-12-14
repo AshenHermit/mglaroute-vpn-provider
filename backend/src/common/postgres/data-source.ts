@@ -16,7 +16,8 @@ export const AppDataSource = new DataSource({
   password: configService.get('DB_PASSWORD', 'mglaroute'),
   database: configService.get('DB_NAME', 'mglaroute'),
   entities: [__dirname + '/../../**/*.entity{.ts,.js}'],
-  migrations: [__dirname + '/../../migrations/*{.ts,.js}'],
+  // Timestamp-prefixed files only: excludes runner/spec helpers from the loader.
+  migrations: [__dirname + '/../../migrations/[0-9]*{.ts,.js}'],
   synchronize: false,
   logging: configService.get('DB_LOGGING', 'false') === 'true',
   ssl: configService.get('DB_SSL', 'false') === 'true',
