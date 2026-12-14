@@ -83,8 +83,10 @@ export function applyServerSort(
     qb.setParameter('svcMedianIds', services);
     // Raw subqueries in orderBy() are parsed as property paths by TypeORM;
     // expose the expression under an alias and order by that alias.
-    qb.addSelect(medianExpr, 'svcMedian');
-    qb.orderBy('svcMedian', dir, 'NULLS LAST');
+    // Lowercase alias: Postgres folds unquoted identifiers, so a camelCase
+    // alias would not match the ORDER BY reference.
+    qb.addSelect(medianExpr, 'svcmedian');
+    qb.orderBy('svcmedian', dir, 'NULLS LAST');
     qb.addOrderBy('profile.lastLatencyMs', dir, 'NULLS LAST');
     qb.addOrderBy('profile.id', 'ASC');
     return;

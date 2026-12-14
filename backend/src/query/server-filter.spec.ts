@@ -86,8 +86,8 @@ describe('applyServerSort', () => {
     const [expr, alias] = qb.addSelect.mock.calls[0];
     expect(expr).toContain('percentile_cont(0.5)');
     expect(expr).toContain('profile_service_results');
-    expect(alias).toBe('svcMedian');
-    expect(qb.orderBy).toHaveBeenCalledWith('svcMedian', 'ASC', 'NULLS LAST');
+    expect(alias).toBe('svcmedian');
+    expect(qb.orderBy).toHaveBeenCalledWith('svcmedian', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.id', 'ASC');
   });
@@ -95,7 +95,7 @@ describe('applyServerSort', () => {
   it('median desc mirrors direction for latency_desc with services', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'latency_desc', ['s1']);
-    expect(qb.orderBy).toHaveBeenCalledWith('svcMedian', 'DESC', 'NULLS LAST');
+    expect(qb.orderBy).toHaveBeenCalledWith('svcmedian', 'DESC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'DESC', 'NULLS LAST');
   });
 
