@@ -8,16 +8,19 @@ import { Client } from 'pg';
  */
 export function legacyTestUrlsConversionSql(columnType: string | undefined): string | null {
   if (!columnType || columnType === 'jsonb') return null;
-  // Legacy rows are plain strings: '["https://..."]' array literal.
+  // Legacy rows are plain strings. Postgres forbids subqueries in the
+  // ALTER ... USING transform, so convert via a temp column + UPDATE.
   return `
-ALTER TABLE online_services
-ALTER COLUMN "testUrls" TYPE jsonb
-USING (
-  SELECT COALESCE(
-    jsonb_agg(jsonb_build_object('url', u, 'deepProbe', true, 'customBytes', false, 'customSuccessCodes', false)),
-    '[]'::jsonb)
-  FROM unnest("testUrls") AS u
-)`;
+ALTER TABLE online_services ADD COLUMN IF NOT EXISTS "__testUrlsJsonb" jsonb;
+UPDATE online_services o
+SET "__testUrlsJsonb" = COALESCE(
+      (SELECT jsonb_agg(jsonb_build_object('url', u, 'deepProbe', true, 'customBytes', false, 'customSuccessCodes', false))
+       FROM unnest(o."testUrls") AS u),
+      '[]'::jsonb);
+ALTER TABLE online_services DROP COLUMN "testUrls";
+ALTER TABLE online_services RENAME COLUMN "__testUrlsJsonb" TO "testUrls";
+ALTER TABLE online_services ALTER COLUMN "testUrls" SET NOT NULL;
+ALTER TABLE online_services ALTER COLUMN "testUrls" SET DEFAULT '[]'::jsonb`;
 }
 
 export async function convertLegacyTestUrlsColumn(config: {

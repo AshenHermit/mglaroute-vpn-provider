@@ -218,6 +218,8 @@ export class BaselineSchema1765500000000 implements MigrationInterface {
     `);
 
     // Legacy `text[]` testUrls -> rich `jsonb` (no-op when already jsonb).
+    // Postgres forbids subqueries in ALTER ... USING, so convert via a temp
+    // jsonb column filled by UPDATE ... FROM (subquery allowed there).
     await queryRunner.query(`
       DO $$
       DECLARE t text;
@@ -225,13 +227,16 @@ export class BaselineSchema1765500000000 implements MigrationInterface {
         SELECT data_type INTO t FROM information_schema.columns
           WHERE table_name = 'online_services' AND column_name = 'testUrls';
         IF t = 'ARRAY' THEN
-          ALTER TABLE online_services ALTER COLUMN "testUrls" TYPE jsonb USING (
-            COALESCE(
-              (SELECT jsonb_agg(jsonb_build_object(
-                'url', u, 'deepProbe', true, 'customBytes', false, 'customSuccessCodes', false))
-                FROM unnest("testUrls") AS u),
-              '[]'::jsonb)
-          );
+          ALTER TABLE online_services ADD COLUMN IF NOT EXISTS "__testUrlsJsonb" jsonb;
+          UPDATE online_services o
+          SET "__testUrlsJsonb" = COALESCE(
+                (SELECT jsonb_agg(jsonb_build_object(
+                   'url', u, 'deepProbe', true, 'customBytes', false, 'customSuccessCodes', false))
+                 FROM unnest(o."testUrls") AS u),
+                '[]'::jsonb);
+          ALTER TABLE online_services DROP COLUMN "testUrls";
+          ALTER TABLE online_services RENAME COLUMN "__testUrlsJsonb" TO "testUrls";
+          ALTER TABLE online_services ALTER COLUMN "testUrls" SET NOT NULL;
           ALTER TABLE online_services ALTER COLUMN "testUrls" SET DEFAULT '[]'::jsonb;
         END IF;
       END $$;
