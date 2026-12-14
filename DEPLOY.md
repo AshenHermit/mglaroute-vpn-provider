@@ -80,11 +80,7 @@ Caddy handles internal routing based on Host header. No TLS at Caddy level — r
 
 1. Copy `.env.example` to `.env`
 2. Set production values (especially `JWT_SECRET`, `FRONTEND_URL`)
-3. With `DB_SYNCHRONIZE=false`, apply pending schema changes manually before starting the backend:
-   ```sql
-   ALTER TABLE profiles ADD COLUMN IF NOT EXISTS "anycastWindow" jsonb NOT NULL DEFAULT '[]'::jsonb;
-   ```
-   Dev with `DB_SYNCHRONIZE=true` adds this column automatically.
+3. Schema changes are applied by TypeORM migrations. `scripts/deploy-remote.sh` runs the one-shot `migrate` compose service (`node backend/dist/migrations/run.js`) after `compose build` and before `compose up`; a failed migration stops the deploy. The baseline migration is idempotent and also upgrades databases created under `DB_SYNCHRONIZE=true` (adds deep-probe settings columns, creates `profile_service_results`, converts `online_services.testUrls` `text[]` → rich `jsonb`). Manual SQL is no longer needed. New schema changes: `pnpm --dir backend migration:generate src/migrations/<Name>` against a dev database, review the generated SQL, commit it.
 4. Run `docker-compose -f docker-compose.prod.yml up -d`
 5. Complete first-run setup at `https://admin.mglaroute.ashen-hermit.space/setup`
 

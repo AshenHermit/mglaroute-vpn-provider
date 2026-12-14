@@ -49,7 +49,7 @@ Public: `GET /api/health`, `GET /api/auth/first-run`, `POST /api/auth/setup`, `P
 
 ## Data / invariants
 - Tables/entities: `users`, `subscriptions`, `profiles`, `online_services`, `profile_service_results`, `scanner_settings`, `scan_history`, `anycast_scores`.
-- Schema via TypeORM `synchronize` (`DB_SYNCHRONIZE=true` dev and prod). Migration scripts exist in `backend/package.json` but no migration files yet — don't assume migrations work. Prod compose defaults `DB_SYNCHRONIZE=true` so tables auto-create on backend boot.
+- Schema via TypeORM migrations (`backend/src/migrations/`, baseline `1765500000000-BaselineSchema` is idempotent and upgrades pre-migration `synchronize` databases). Prod runs migrations through the one-shot `migrate` compose service from `scripts/deploy-remote.sh` before `up`. `DB_SYNCHRONIZE=true` remains a dev-only kill-switch in `postgres-config.module.ts`; prod requires `false`. New changes: `pnpm --dir backend migration:generate` (needs a dev Postgres), review SQL, commit.
 - Parser accepts `vmess://` (base64 JSON), `vless://`, `ss://` (base64 and method:pass forms), `trojan://`, and base64-encoded clash-style YAML; bad lines skipped and counted, never abort whole parse.
 - Anycast = availability score 0..1 over the last 10 fresh service checks: `losses / window.length` (`profiles.anycastWindow jsonb boolean[]`). Regex `/anycast|auto/i` in `remarks`/`name` → `1.0`; `servicesFingerprint` change clears the window. `null` only for legacy/unscanned rows. Never a boolean.
 - `anycast_scores` is informational only — a `(profileId, resolvedIp)` lookup for the public feed's `resolvedIp`. `anycastMinSamples` stays in API/DB for compatibility but is unused; `anycastThreshold` stays default `0.5`, editable in `/settings`.
@@ -82,7 +82,7 @@ Caddy only: `docker compose -f docker-compose.caddy.yml up -d` (needs external `
 - ~~Scanner reads `concurrency` but scans profiles sequentially; no concurrency cap implemented.~~ FIXED: worker pool honors concurrency.
 - ~~Cron interval fixed at 5 min; `intervalSeconds` setting is logged only, never applied.~~ FIXED: cron ticks every minute, gates on `intervalSeconds`.
 - `latencyThresholdMs` and `anycastMinSamples` retained for API/UI compatibility, unused by scanner. `delayMode` read by scanner but not persisted in settings DTO/entity.
-- No migrations directory, no git repo, no `mglaroute-vpn-client` in this workspace.
+- No `mglaroute-vpn-client` in this workspace. (Migrations now exist: baseline + one-shot `migrate` in prod deploy.)
 
 ## Conventions
 - Terse output (caveman rules at `C:\Users\hermit\.config\opencode\AGENTS.caveman.md`).

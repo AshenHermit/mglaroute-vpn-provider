@@ -16,6 +16,7 @@ test_dry_run_smoke() {
   assert_has '[deploy] деплой feature/ref в /tmp/mglaroute-dry-run (dry-run=1)' "$out"
   assert_has 'docker network create shared-net' "$out"
   assert_has '/tmp/mglaroute-dry-run/docker-compose.prod.yml build --pull' "$out"
+  assert_has ' run --rm --no-deps migrate' "$out"
   assert_has '/tmp/mglaroute-dry-run/docker-compose.prod.yml up -d --force-recreate --wait' "$out"
   assert_has 'docker image prune -f' "$out"
 }
