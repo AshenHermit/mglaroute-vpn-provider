@@ -7,6 +7,8 @@ function qbMock() {
     skip: jest.fn().mockReturnThis(),
     take: jest.fn().mockReturnThis(),
     getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+    addOrderBy: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
   };
   return qb;
 }
@@ -14,7 +16,8 @@ function qbMock() {
 function makeService(qb: any) {
   const profileRepository = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
   const settingsRepository = { findOne: jest.fn().mockResolvedValue({ anycastThreshold: 0.5 }) };
-  return new QueryService(profileRepository as any, {} as any, settingsRepository as any);
+  return new QueryService(profileRepository as any, {} as any, settingsRepository as any,
+    { find: jest.fn().mockResolvedValue([]) } as any);
 }
 
 describe('QueryService.queryServers', () => {

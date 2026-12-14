@@ -18,6 +18,9 @@ interface ScannerSettings {
   anycastMinSamples: number;
   anycastThreshold: number | string;
   serviceCheckExpirationSeconds: number;
+  serviceProbeDeepEnabled: boolean;
+  serviceProbeBodyBytes: number;
+  serviceSuccessStatusCodes: string;
   enabled: boolean;
   updatedAt: string;
 }
@@ -43,6 +46,9 @@ type SettingsForm = {
   anycastMinSamples: number;
   anycastThreshold: number;
   serviceCheckExpirationSeconds: number;
+  serviceProbeDeepEnabled: boolean;
+  serviceProbeBodyBytes: number;
+  serviceSuccessStatusCodes: string;
   enabled: boolean;
 };
 
@@ -63,6 +69,9 @@ export function SettingsPage() {
     anycastMinSamples: 3,
     anycastThreshold: 0.5,
     serviceCheckExpirationSeconds: 3600,
+    serviceProbeDeepEnabled: true,
+    serviceProbeBodyBytes: 32768,
+    serviceSuccessStatusCodes: '',
     enabled: true,
   });
 
@@ -93,6 +102,9 @@ export function SettingsPage() {
         anycastMinSamples: settingsData.anycastMinSamples,
         anycastThreshold: Number(settingsData.anycastThreshold),
         serviceCheckExpirationSeconds: Number(settingsData.serviceCheckExpirationSeconds) || 3600,
+        serviceProbeDeepEnabled: settingsData.serviceProbeDeepEnabled !== false,
+        serviceProbeBodyBytes: Number(settingsData.serviceProbeBodyBytes) || 0,
+        serviceSuccessStatusCodes: settingsData.serviceSuccessStatusCodes ?? '',
         enabled: settingsData.enabled,
       });
       setError(null);
@@ -261,6 +273,48 @@ export function SettingsPage() {
 
               <div className="flex items-center gap-2">
                 <Switch
+                  id="serviceProbeDeepEnabled"
+                  checked={formData.serviceProbeDeepEnabled}
+                  onCheckedChange={(checked) => setFormData({ ...formData, serviceProbeDeepEnabled: checked })}
+                  disabled={saving}
+                />
+                <Label htmlFor="serviceProbeDeepEnabled" className="mb-0">
+                  Deep probe enabled
+                </Label>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="serviceProbeBodyBytes">Deep probe body bytes (default)</Label>
+                <Input
+                  id="serviceProbeBodyBytes"
+                  type="number"
+                  min="0"
+                  max="1048576"
+                  value={formData.serviceProbeBodyBytes}
+                  onChange={(e) => setFormData({ ...formData, serviceProbeBodyBytes: Number(e.target.value) })}
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Minimum response body bytes to read per test URL. 0 = status only.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="serviceSuccessStatusCodes">Success status codes</Label>
+                <Input
+                  id="serviceSuccessStatusCodes"
+                  value={formData.serviceSuccessStatusCodes}
+                  onChange={(e) => setFormData({ ...formData, serviceSuccessStatusCodes: e.target.value })}
+                  placeholder="200,204 (empty = any 2xx)"
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Comma-separated 100-599 codes accepted as success. Empty means any 2xx.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Switch
                   id="enabled"
                   checked={formData.enabled}
                   onCheckedChange={(checked) => setFormData({ ...formData, enabled: checked })}
@@ -348,6 +402,9 @@ export function SettingsPage() {
             <strong>anycastMinSamples:</strong> retained for API compatibility; unused by the availability-based score.<br />
             <strong>anycastThreshold:</strong> Confidence threshold for flagging an AnyCast server.<br />
             <strong>serviceCheckExpirationSeconds:</strong> How long a service check result stays valid per server.<br />
+            <strong>serviceProbeDeepEnabled:</strong> Read response bodies for service checks by default.<br />
+            <strong>serviceProbeBodyBytes:</strong> Default minimum response body bytes (0-1048576).<br />
+            <strong>serviceSuccessStatusCodes:</strong> Default accepted status codes; empty = any 2xx.<br />
             <strong>enabled:</strong> Enable/disable automatic scanning.
           </p>
         </CardContent>

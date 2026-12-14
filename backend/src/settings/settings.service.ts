@@ -24,6 +24,9 @@ export class SettingsService implements OnModuleInit {
         enabled: true,
         latencyThresholdMs: 5000,
         serviceCheckExpirationSeconds: 3600,
+        serviceProbeDeepEnabled: true,
+        serviceProbeBodyBytes: 32768,
+        serviceSuccessStatusCodes: '',
       });
       await this.settingsRepository.save(defaults);
     }

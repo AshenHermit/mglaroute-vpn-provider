@@ -5,6 +5,7 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { ServiceTestUrl } from './service-test-url';
 
 @Entity('online_services')
 export class OnlineService {
@@ -14,8 +15,8 @@ export class OnlineService {
   @Column({ unique: true })
   name: string;
 
-  @Column({ type: 'text', array: true })
-  testUrls: string[];
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  testUrls: ServiceTestUrl[];
 
   @Column({ default: true })
   isEnabled: boolean;

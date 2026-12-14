@@ -5,7 +5,8 @@ import { Profile } from '../profiles/profile.entity';
 import { AnycastScore } from '../scanner/anycast-scores.entity';
 import { ScannerSettings } from '../settings/settings.entity';
 import { OnlineServicesService } from '../online-services/online-services.service';
-import { applyServerFilters, applyServerSort } from '../query/server-filter';
+import { ProfileServiceResult } from '../scanner/profile-service-result.entity';
+import { applyServerFilters, applyServerSort, serviceDelaysByProfile } from '../query/server-filter';
 import { FeedQueryDto } from './dto/feed-query.dto';
 import { buildProfileLink } from './subscription-link.builder';
 
@@ -32,6 +33,8 @@ export class FeedService {
     private readonly anycastScoreRepository: Repository<AnycastScore>,
     @InjectRepository(ScannerSettings)
     private readonly settingsRepository: Repository<ScannerSettings>,
+    @InjectRepository(ProfileServiceResult)
+    private readonly profileServiceResultRepository: Repository<ProfileServiceResult>,
     private readonly onlineServicesService: OnlineServicesService,
   ) {}
 
@@ -49,11 +52,13 @@ export class FeedService {
     qb.andWhere('subscription.status = :status', { status: 'active' });
     qb.andWhere('subscription.enabled = :enabled', { enabled: true });
     applyServerFilters(qb, dto, threshold);
-    applyServerSort(qb, dto.sort);
+    applyServerSort(qb, dto.sort, dto.services);
     qb.take(dto.limit ?? 200);
 
     const profiles = await qb.getMany();
     const resolvedIps = await this.resolveIps(profiles.map((p) => p.id));
+    const serviceDelays = await serviceDelaysByProfile(
+      this.profileServiceResultRepository, profiles.map((p) => p.id));
 
     const links: string[] = [];
     const servers: Record<string, unknown>[] = [];
@@ -85,6 +90,7 @@ export class FeedService {
         resolvedIp: resolvedIps.get(profile.id) ?? null,
         lastScannedAt: iso(profile.lastScannedAt),
         services: profile.serviceIds ?? [],
+        serviceDelays: serviceDelays.get(profile.id) ?? {},
         servicesCheckedAt: iso(profile.servicesCheckedAt),
       });
     }

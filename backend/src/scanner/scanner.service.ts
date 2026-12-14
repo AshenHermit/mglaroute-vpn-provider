@@ -11,8 +11,11 @@ import { ScanHistory } from './scan-history.entity';
 import { AnycastScore } from './anycast-scores.entity';
 import { ParserService } from './parser.service';
 import { LatencyService } from './latency.service';
-import { ServiceCheckService } from './service-check.service';
+import { ServiceCheckService, ServiceCheckOutcome } from './service-check.service';
 import { computeServicesFingerprint } from './service-fingerprint';
+import { ProfileServiceResult } from './profile-service-result.entity';
+import { decodeTestUrls } from '../online-services/service-test-url';
+import { resolveServiceUrls } from './service-urls';
 import { AnycastService } from './anycast.service';
 import { XrayDelayService, XraySessionError } from './xray-delay.service';
 
@@ -40,6 +43,8 @@ export class ScannerService {
     private onlineServicesRepository: Repository<OnlineService>,
     @InjectRepository(ScanHistory)
     private scanHistoryRepository: Repository<ScanHistory>,
+    @InjectRepository(ProfileServiceResult)
+    private profileServiceResultRepository: Repository<ProfileServiceResult>,
     private parserService: ParserService,
     private latencyService: LatencyService,
     private serviceCheckService: ServiceCheckService,
@@ -161,12 +166,13 @@ export class ScannerService {
     settings: any,
     timeoutMs: number,
   ): Promise<any> {
-    const fingerprint = computeServicesFingerprint(
-      onlineServices.map((service) => ({ id: service.id, testUrls: service.testUrls || [] })),
-    );
+    const decodedServices = onlineServices.map((service) => ({
+      ...service, testUrls: decodeTestUrls(service.testUrls),
+    }));
+    const fingerprint = computeServicesFingerprint(decodedServices, settings);
     const useTcpOnly = settings?.delayMode === 'tcp' || !this.xrayDelayService.isAvailable();
     let latency: number | null = null;
-    let checkedUrls: Set<string> | null = null;
+    let outcomes: Map<string, ServiceCheckOutcome> | null = null;
 
     if (useTcpOnly) {
       latency = await this.latencyService.measureLatency(profile.address, profile.port, timeoutMs);
@@ -176,15 +182,18 @@ export class ScannerService {
       const due = !profile.servicesCheckedAt || profile.servicesFingerprint !== fingerprint
         || Date.now() - checkedAt >= expirationMs;
 
-      let session: { delay: number | null; okUrls: Set<string> | null } | null = null;
+      let session: { delay: number | null; outcomes: Map<string, ServiceCheckOutcome> | null } | null = null;
       for (let attempt = 0; attempt < XRAY_RETRY_ATTEMPTS; attempt++) {
         try {
           session = await this.xrayDelayService.withProxy(profile, timeoutMs, async (proxy) => {
             const delay = await this.xrayDelayService.probeDelay(proxy, timeoutMs);
-            if (delay === null || !due) return { delay, okUrls: null as Set<string> | null };
-            const allUrls = onlineServices.flatMap((service) => service.testUrls || []);
-            const okUrls = await this.serviceCheckService.check(allUrls, proxy, timeoutMs);
-            return { delay, okUrls };
+            if (delay === null || !due) return { delay, outcomes: null as Map<string, ServiceCheckOutcome> | null };
+            const collected = new Map<string, ServiceCheckOutcome>();
+            for (const service of decodedServices) {
+              const resolved = resolveServiceUrls(service.testUrls, settings);
+              collected.set(service.id, await this.serviceCheckService.checkServiceProfile(resolved, proxy, timeoutMs));
+            }
+            return { delay, outcomes: collected };
           });
           if (session === null) throw new XraySessionError('xray session unavailable');
           break;
@@ -211,21 +220,21 @@ export class ScannerService {
 
       if (session !== null) {
         latency = session.delay;
-        if (session.okUrls !== null) {
-          profile.serviceIds = this.reachableServiceIds(onlineServices, session.okUrls);
+        if (session.outcomes !== null) {
+          outcomes = session.outcomes;
+          profile.serviceIds = decodedServices.filter((s) => outcomes!.get(s.id)?.reachable).map((s) => s.id);
           profile.servicesCheckedAt = new Date();
-          checkedUrls = session.okUrls;
         }
       }
     }
 
     const resolvedIp = await this.resolveIp(profile.address);
     const storedIds = new Set(profile.serviceIds || []);
-    const expectedCount = onlineServices.filter((service) => (service.testUrls || []).length > 0).length;
-    const reachableCount = checkedUrls !== null
-      ? this.reachableServiceIds(onlineServices, checkedUrls).length
+    const expectedCount = decodedServices.filter((service) => (service.testUrls || []).length > 0).length;
+    const reachableCount = outcomes !== null
+      ? decodedServices.filter((s) => outcomes!.get(s.id)?.reachable).length
       : 0;
-    const observation = checkedUrls !== null
+    const observation = outcomes !== null
       ? { fingerprint, reachableCount, expectedCount }
       : null;
 
@@ -238,17 +247,33 @@ export class ScannerService {
     const score = this.anycastService.applyScore(profile, observation);
     await this.profilesRepository.save(profile);
 
+    if (outcomes !== null) {
+      for (const service of decodedServices) {
+        const o = outcomes.get(service.id);
+        await this.profileServiceResultRepository.save(this.profileServiceResultRepository.create({
+          profileId: profile.id,
+          serviceProfileId: service.id,
+          reachable: o?.reachable ?? false,
+          latencyMs: o?.latencyMs ?? null,
+          failureCode: o?.failureCode ?? null,
+          message: o?.message ?? null,
+        }));
+      }
+    }
+
     if (resolvedIp) {
-      for (const service of onlineServices) {
-        for (const url of service.testUrls || []) {
-          const entry = this.scanHistoryRepository.create({
+      for (const service of decodedServices) {
+        for (const entry of service.testUrls) {
+          const o = outcomes?.get(service.id);
+          const historyEntry = this.scanHistoryRepository.create({
             profileId: profile.id,
             onlineServiceId: service.id,
             latencyMs: latency ?? undefined,
-            reachable: checkedUrls !== null ? checkedUrls.has(url) : storedIds.has(service.id),
+            reachable: outcomes !== null ? (o?.reachable ?? false) : storedIds.has(service.id),
+            error: outcomes !== null && o && !o.reachable ? (o.failureCode ?? undefined) : undefined,
             resolvedIp,
           });
-          await this.scanHistoryRepository.save(entry);
+          await this.scanHistoryRepository.save(historyEntry);
         }
       }
 
@@ -256,15 +281,6 @@ export class ScannerService {
     }
 
     return { profileId: profile.id, latency, reachable: latency !== null, resolvedIp };
-  }
-
-  private reachableServiceIds(services: OnlineService[], okUrls: Set<string>): string[] {
-    return services
-      .filter((service) => {
-        const urls = service.testUrls || [];
-        return urls.length > 0 && urls.every((url) => okUrls.has(url));
-      })
-      .map((service) => service.id);
   }
 
   private async resolveIp(address: string): Promise<string | null> {

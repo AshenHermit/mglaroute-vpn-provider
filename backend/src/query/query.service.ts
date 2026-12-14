@@ -4,7 +4,8 @@ import { Repository, In, Not, IsNull } from 'typeorm';
 import { Profile } from '../profiles/profile.entity';
 import { AnycastScore } from '../scanner/anycast-scores.entity';
 import { ScannerSettings } from '../settings/settings.entity';
-import { applyServerFilters, applyServerSort } from './server-filter';
+import { ProfileServiceResult } from '../scanner/profile-service-result.entity';
+import { applyServerFilters, applyServerSort, serviceDelaysByProfile } from './server-filter';
 
 @Injectable()
 export class QueryService {
@@ -15,6 +16,8 @@ export class QueryService {
     private anycastScoreRepository: Repository<AnycastScore>,
     @InjectRepository(ScannerSettings)
     private settingsRepository: Repository<ScannerSettings>,
+    @InjectRepository(ProfileServiceResult)
+    private profileServiceResultRepository: Repository<ProfileServiceResult>,
   ) {}
 
   async queryServers(dto: any) {
@@ -27,12 +30,14 @@ export class QueryService {
 
     const qb = this.profileRepository.createQueryBuilder('profile');
     applyServerFilters(qb, dto, threshold);
-    applyServerSort(qb, dto.sort);
+    applyServerSort(qb, dto.sort, dto.services);
 
     const [profiles, total] = await qb
       .skip(offset)
       .take(limit)
       .getManyAndCount();
+    const serviceDelays = await serviceDelaysByProfile(
+      this.profileServiceResultRepository, profiles.map((p) => p.id));
 
     const servers = profiles.map((p) => ({
       id: p.id,
@@ -47,6 +52,7 @@ export class QueryService {
       anycastSampleCount: p.anycastSamples,
       lastScannedAt: p.lastScannedAt,
       services: p.serviceIds ?? [],
+      serviceDelays: serviceDelays.get(p.id) ?? {},
       servicesCheckedAt: p.servicesCheckedAt ? p.servicesCheckedAt.toISOString() : null,
     }));
 

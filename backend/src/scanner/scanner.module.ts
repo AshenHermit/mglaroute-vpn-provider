@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ScanHistory } from './scan-history.entity';
+import { ProfileServiceResult } from './profile-service-result.entity';
 import { AnycastScore } from './anycast-scores.entity';
 import { Subscription } from '../subscriptions/subscription.entity';
 import { Profile } from '../profiles/profile.entity';
@@ -22,7 +23,7 @@ import { HttpModule } from '../common/http/http.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ScanHistory, AnycastScore, Subscription, Profile, OnlineService]),
+    TypeOrmModule.forFeature([ScanHistory, ProfileServiceResult, AnycastScore, Subscription, Profile, OnlineService]),
     SubscriptionsModule,
     ProfilesModule,
     SettingsModule,

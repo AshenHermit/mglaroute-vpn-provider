@@ -62,11 +62,16 @@ frontend/
    result is due — `servicesCheckedAt` null, fingerprint of the enabled-service
    set (ids + sorted URLs) changed, or elapsed >= `service_check_expiration_seconds`
    — GET every enabled service URL through that same proxy. A service counts as
-   reachable only when ALL its test URLs return 2xx (403/404/5xx fail; empty URL
-   list never reachable). Store only reachable service IDs plus timestamp and
-   fingerprint. No OS-proxy fallback. On xray/session failure retry the whole
-   session up to 3 times; if all attempts fail keep the previous result and
-   retry next scan; a later unreachable scan does not clear it.
+   reachable only when ALL its test URLs pass deep-probe: accepted status (per-URL/
+   global custom codes, empty ⇒ any 2xx) and, when deep-probe enabled, minimum
+   response body bytes (per-URL custom or global `serviceProbeBodyBytes`, 0 = status
+   only). Empty URL list never reachable. All URLs checked in parallel through the
+   same proxy session with a per-URL timeout covering body read; failure codes:
+   `empty_urls|http_status|body_too_short|timeout|request_failed`. Latest per-service
+   outcome (reachable, latencyMs, failureCode, message, checkedAt) stored in
+   `profile_service_results`. No OS-proxy fallback. On xray/session failure retry
+   the whole session up to 3 times; if all attempts fail keep the previous result
+   and retry next scan; a later unreachable scan does not clear it.
 4. resolve DNS of profile address → record resolved IP
 5. upsert `scan_results`, update `profiles` (last_latency, last_seen,
    serviceIds/servicesCheckedAt/servicesFingerprint, resolved_ips), and feed the

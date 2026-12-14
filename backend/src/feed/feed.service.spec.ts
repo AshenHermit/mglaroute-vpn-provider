@@ -41,6 +41,8 @@ function setup(profiles: Profile[], scores: any[] = [], settings: any = { anycas
     innerJoin: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
     take: jest.fn().mockReturnThis(),
     getMany: jest.fn().mockResolvedValue(profiles),
   };
@@ -48,10 +50,17 @@ function setup(profiles: Profile[], scores: any[] = [], settings: any = { anycas
   const anycastScoreRepository = { find: jest.fn().mockResolvedValue(scores) };
   const settingsRepository = { findOne: jest.fn().mockResolvedValue(settings) };
   const onlineServicesService = { getEnabled: jest.fn().mockResolvedValue([] as any[]) };
+  const profileServiceResultRepository = {
+    find: jest.fn().mockResolvedValue([
+      { profileId: 'p-1', serviceProfileId: 'svc-1', latencyMs: 33 },
+      { profileId: 'p-1', serviceProfileId: 'svc-2', latencyMs: null },
+    ]),
+  };
   const service = new FeedService(
     profileRepository as any,
     anycastScoreRepository as any,
     settingsRepository as any,
+    profileServiceResultRepository as any,
     onlineServicesService as any,
   );
   return { service, qb, profileRepository, anycastScoreRepository, settingsRepository, onlineServicesService };
@@ -157,6 +166,12 @@ describe('FeedService.generate — json format', () => {
       servicesCheckedAt: '2026-11-24T09:00:00.000Z',
     });
     expect(body.servers[0].link).toContain('vless://uuid-1@example.com:443');
+  });
+
+  it('includes per-service delays in json rows', async () => {
+    const { service } = setup([profile()]);
+    const body = JSON.parse((await service.generate({ format: 'json' })).body);
+    expect(body.servers[0].serviceDelays).toEqual({ 'svc-1': 33, 'svc-2': null });
   });
 
   it('returns null resolvedIp when no score rows exist', async () => {

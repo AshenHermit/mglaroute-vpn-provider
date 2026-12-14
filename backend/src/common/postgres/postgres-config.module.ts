@@ -22,6 +22,14 @@ import { DataSource } from 'typeorm';
         ssl: configService.get('DB_SSL', 'false') === 'true',
       }),
       dataSourceFactory: async (options: any) => {
+        if (options.synchronize) {
+          const { convertLegacyTestUrlsColumn } = await import('./legacy-test-urls-migration');
+          await convertLegacyTestUrlsColumn({
+            host: options.host, port: options.port,
+            user: options.username, password: options.password,
+            database: options.database, ssl: options.ssl === true,
+          }).catch(() => undefined);
+        }
         const dataSource = new DataSource(options);
         return dataSource.initialize();
       },

@@ -40,23 +40,25 @@ Public: `GET /api/health`, `GET /api/auth/first-run`, `POST /api/auth/setup`, `P
 - `GET /api/auth/me`
 - Subscriptions: `GET|POST /api/subscriptions`, `GET|PUT|DELETE /api/subscriptions/:id`, `POST /api/subscriptions/:id/fetch` (partial)
 - Profiles: `GET /api/profiles`, `GET /api/profiles/:id`, `GET /api/profiles/subscription/:subscriptionId`
-- Online services: `GET|POST /api/online-services`, `GET /api/online-services/enabled`, `GET|PUT|DELETE /api/online-services/:id`
-- Settings: `GET|PUT /api/settings`
+- Online services: `GET|POST /api/online-services`, `GET /api/online-services/enabled`, `GET|PUT|DELETE /api/online-services/:id`. `testUrls` is jsonb `ServiceTestUrl[]` (`url`, `deepProbe`, `customBytes`, `bodyBytes`, `customSuccessCodes`, `successCodes`); legacy string[] decoded on read, migrated to rich jsonb at boot when `DB_SYNCHRONIZE=true`. HTTPS-only, bodyBytes clamped `0..1048576`.
+- Settings: `GET|PUT /api/settings` (includes `serviceProbeDeepEnabled` default true, `serviceProbeBodyBytes` default 32768, `serviceSuccessStatusCodes` default empty = any 2xx)
 - Scanner: `POST /api/scanner/run`, `GET /api/scanner/status`
 - Servers: `GET /api/servers` (`services[]` = all requested service IDs reachable, `anycast`, `limit`, `page`, `sort`, `search`, `protocol`, `reachable`), `GET /api/servers/anycast`, `GET /api/servers/:id/anycast`. Rows carry `services: string[]` (reachable IDs, names stay editable in `online_services`) and `servicesCheckedAt`
 - Public feed: `GET /api/feed` — `format=subscription|json`, `search`, `protocol`, `reachable`, `anycast`, `services` (comma list), `sort`, `limit` (1..1000, default 200). Only `present` profiles from subscriptions with `status=active AND enabled=true`; dedup raw links; JSON carries scan details plus newest `anycast_scores.resolvedIp`.
 - Swagger UI: `/api/docs`
 
 ## Data / invariants
-- Tables/entities: `users`, `subscriptions`, `profiles`, `online_services`, `scanner_settings`, `scan_history`, `anycast_scores`.
+- Tables/entities: `users`, `subscriptions`, `profiles`, `online_services`, `profile_service_results`, `scanner_settings`, `scan_history`, `anycast_scores`.
 - Schema via TypeORM `synchronize` (`DB_SYNCHRONIZE=true` dev and prod). Migration scripts exist in `backend/package.json` but no migration files yet — don't assume migrations work. Prod compose defaults `DB_SYNCHRONIZE=true` so tables auto-create on backend boot.
 - Parser accepts `vmess://` (base64 JSON), `vless://`, `ss://` (base64 and method:pass forms), `trojan://`, and base64-encoded clash-style YAML; bad lines skipped and counted, never abort whole parse.
 - Anycast = availability score 0..1 over the last 10 fresh service checks: `losses / window.length` (`profiles.anycastWindow jsonb boolean[]`). Regex `/anycast|auto/i` in `remarks`/`name` → `1.0`; `servicesFingerprint` change clears the window. `null` only for legacy/unscanned rows. Never a boolean.
 - `anycast_scores` is informational only — a `(profileId, resolvedIp)` lookup for the public feed's `resolvedIp`. `anycastMinSamples` stays in API/DB for compatibility but is unused; `anycastThreshold` stays default `0.5`, editable in `/settings`.
 - Region/country detection intentionally OUT (see `PLAN.md`).
 - First run: `GET /api/auth/first-run` drives `/setup`; setup blocked once an admin exists.
-- Scanner: cron `EVERY_5_MINUTES` + manual trigger; `running` flag prevents overlapping runs. Fetch failures set subscription status `error`, preserve previously parsed profiles.
-- Service check: `profiles` has `serviceIds jsonb` (reachable IDs only), `servicesCheckedAt timestamp`, `servicesFingerprint varchar`. `scanner_settings.serviceCheckExpirationSeconds` (default 3600) gates rechecks. Due when timestamp null, fingerprint differs (enabled-service set or any URL changed), or elapsed >= expiration. A service is reachable only when **all** its test URLs return 2xx through the xray proxy; empty URL list is never reachable. Check runs only after a successful xray delay probe in the same proxy session; on TCP fallback / xray failure the stored list is kept untouched. No OS-proxy fallback (`proxy: false`) for service requests.
+- Scanner: cron ticks every minute, gated by `settings.intervalSeconds` (default 300) + manual trigger; `running` flag prevents overlapping runs. Scan profiles via `concurrency` worker pool (default 10). Fetch failures set subscription status `error`, preserve previously parsed profiles.
+- Service check: `profiles` has `serviceIds jsonb` (reachable IDs only), `servicesCheckedAt timestamp`, `servicesFingerprint varchar`. `scanner_settings.serviceCheckExpirationSeconds` (default 3600) gates rechecks. Due when timestamp null, fingerprint differs (enabled-service set, resolved deep-probe settings/URLs changed), or elapsed >= expiration. Deep-probe: all service test URLs fetched in parallel through the same xray proxy session; success = accepted status (custom/global codes, empty ⇒ any 2xx) + optional min body bytes (per-URL custom or global `serviceProbeBodyBytes`, 0 ⇒ status only). A service is reachable only when **all** its URLs pass; empty URL list never reachable. Only after a successful xray delay probe; on TCP fallback / xray session failure the stored results are kept untouched. No OS-proxy fallback.
+- Per-service result: `profile_service_results` PK `(profileId, serviceProfileId)` stores latest `reachable`, `latencyMs` (whole-service elapsed), `failureCode` (`empty_urls|http_status|body_too_short|timeout|request_failed|core_error`), `message`, `checkedAt`. Feed/servers JSON rows carry `serviceDelays` map for requested services; feed `sort=latency_asc|latency_desc` with `services=` orders by median of requested services' latencies (NULLS LAST), then server `lastLatencyMs`, then id. `GET /api/servers` sort unchanged unless `services[]` given.
+- `service-fingerprint` v2 includes resolved URL body/codes settings; legacy string URLs decode to rich defaults. Startup convert of legacy `online_services.testUrls text[]` → `jsonb` runs only with `DB_SYNCHRONIZE=true` (errors swallowed); no migration files yet.
 
 ## Env / ports
 - Root `.env.example`; `backend/.env` and `frontend/.env` exist locally (gitignored). Backend `PORT=3000`; Vite dev `5173`; prod nginx `80`; Caddy `${CADDY_PORT:-8080}`.
@@ -77,8 +79,9 @@ Caddy only: `docker compose -f docker-compose.caddy.yml up -d` (needs external `
 
 ## Known gaps — do not claim done
 - `POST /api/subscriptions/:id/fetch` only downloads bytes; it does not parse or persist profiles.
-- Scanner reads `concurrency` but scans profiles sequentially; no concurrency cap implemented.
-- Cron interval fixed at 5 min; `intervalSeconds` setting is logged only, never applied.
+- ~~Scanner reads `concurrency` but scans profiles sequentially; no concurrency cap implemented.~~ FIXED: worker pool honors concurrency.
+- ~~Cron interval fixed at 5 min; `intervalSeconds` setting is logged only, never applied.~~ FIXED: cron ticks every minute, gates on `intervalSeconds`.
+- `latencyThresholdMs` and `anycastMinSamples` retained for API/UI compatibility, unused by scanner. `delayMode` read by scanner but not persisted in settings DTO/entity.
 - No migrations directory, no git repo, no `mglaroute-vpn-client` in this workspace.
 
 ## Conventions
