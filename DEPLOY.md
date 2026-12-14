@@ -80,11 +80,49 @@ Caddy handles internal routing based on Host header. No TLS at Caddy level — r
 
 1. Copy `.env.example` to `.env`
 2. Set production values (especially `JWT_SECRET`, `FRONTEND_URL`)
-3. With `DB_SYNCHRONIZE=false`, apply pending schema changes manually before starting the backend:
+3. With `DB_SYNCHRONIZE=false`, apply pending schema changes manually before starting the backend (idempotent; safe to re-run):
    ```sql
+   -- anycast (pre-deep-probe)
    ALTER TABLE profiles ADD COLUMN IF NOT EXISTS "anycastWindow" jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+   -- deep-probe release: scanner settings columns
+   ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceProbeDeepEnabled" boolean NOT NULL DEFAULT true;
+   ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceProbeBodyBytes" integer NOT NULL DEFAULT 32768;
+   ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceSuccessStatusCodes" varchar NOT NULL DEFAULT '';
+
+   -- deep-probe release: per-service results table
+   CREATE TABLE IF NOT EXISTS profile_service_results (
+     "profileId" uuid NOT NULL,
+     "serviceProfileId" uuid NOT NULL,
+     "reachable" boolean NOT NULL DEFAULT false,
+     "latencyMs" integer,
+     "failureCode" character varying,
+     "message" character varying,
+     "checkedAt" timestamp NOT NULL DEFAULT now(),
+     CONSTRAINT "PK_profile_service_results" PRIMARY KEY ("profileId", "serviceProfileId"),
+     CONSTRAINT "FK_psr_profile" FOREIGN KEY ("profileId") REFERENCES profiles(id) ON DELETE CASCADE,
+     CONSTRAINT "FK_psr_service" FOREIGN KEY ("serviceProfileId") REFERENCES online_services(id) ON DELETE CASCADE
+   );
+
+   -- deep-probe release: online_services.testUrls text[] -> jsonb (legacy strings -> rich objects)
+   DO $$
+   DECLARE t text;
+   BEGIN
+     SELECT data_type INTO t FROM information_schema.columns
+       WHERE table_name = 'online_services' AND column_name = 'testUrls';
+     IF t = 'ARRAY' THEN
+       ALTER TABLE online_services ALTER COLUMN "testUrls" TYPE jsonb USING (
+         COALESCE(
+           (SELECT jsonb_agg(jsonb_build_object(
+             'url', u, 'deepProbe', true, 'customBytes', false, 'customSuccessCodes', false))
+             FROM unnest("testUrls") AS u),
+           '[]'::jsonb)
+       );
+       ALTER TABLE online_services ALTER COLUMN "testUrls" SET DEFAULT '[]'::jsonb;
+     END IF;
+   END $$;
    ```
-   Dev with `DB_SYNCHRONIZE=true` adds this column automatically.
+   Dev with `DB_SYNCHRONIZE=true` adds these columns/table automatically; the `testUrls` conversion in code also only runs when sync is on, so production must run the SQL above instead.
 4. Run `docker-compose -f docker-compose.prod.yml up -d`
 5. Complete first-run setup at `https://admin.mglaroute.ashen-hermit.space/setup`
 
