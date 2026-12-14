@@ -58,6 +58,8 @@ services:
       DB_NAME: ${DB_NAME:-mglaroute}
       DB_SYNCHRONIZE: "false"
     command: ["node", "backend/dist/migrations/run.js"]
+    profiles:
+      - migrate-only
     depends_on:
       postgres:
         condition: service_healthy

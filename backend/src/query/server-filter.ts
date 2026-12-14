@@ -81,7 +81,10 @@ export function applyServerSort(
       + `FROM profile_service_results r WHERE r."profileId" = profile.id AND r.reachable `
       + `AND r."serviceProfileId" IN (:...svcMedianIds))`;
     qb.setParameter('svcMedianIds', services);
-    qb.orderBy(medianExpr, dir, 'NULLS LAST');
+    // Raw subqueries in orderBy() are parsed as property paths by TypeORM;
+    // expose the expression under an alias and order by that alias.
+    qb.addSelect(medianExpr, 'svcMedian');
+    qb.orderBy('svcMedian', dir, 'NULLS LAST');
     qb.addOrderBy('profile.lastLatencyMs', dir, 'NULLS LAST');
     qb.addOrderBy('profile.id', 'ASC');
     return;

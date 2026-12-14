@@ -6,6 +6,7 @@ function makeQb() {
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     addOrderBy: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
     setParameter: jest.fn().mockReturnThis(),
   };
 }
@@ -80,11 +81,13 @@ describe('applyServerSort', () => {
   it('orders by median of requested service delays for latency asc with services', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'latency_asc', ['s1', 's2']);
-    const [expr, dir, nulls] = qb.orderBy.mock.calls[0];
+    // Raw subquery must be selected under an alias (TypeORM parses bare
+    // orderBy expressions as property paths) and ordered through the alias.
+    const [expr, alias] = qb.addSelect.mock.calls[0];
     expect(expr).toContain('percentile_cont(0.5)');
     expect(expr).toContain('profile_service_results');
-    expect(dir).toBe('ASC');
-    expect(nulls).toBe('NULLS LAST');
+    expect(alias).toBe('svcMedian');
+    expect(qb.orderBy).toHaveBeenCalledWith('svcMedian', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.id', 'ASC');
   });
@@ -92,7 +95,7 @@ describe('applyServerSort', () => {
   it('median desc mirrors direction for latency_desc with services', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'latency_desc', ['s1']);
-    expect(qb.orderBy.mock.calls[0][1]).toBe('DESC');
+    expect(qb.orderBy).toHaveBeenCalledWith('svcMedian', 'DESC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'DESC', 'NULLS LAST');
   });
 

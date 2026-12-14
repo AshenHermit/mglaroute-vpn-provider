@@ -8,6 +8,7 @@ function qbMock() {
     take: jest.fn().mockReturnThis(),
     getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
     addOrderBy: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
     setParameter: jest.fn().mockReturnThis(),
   };
   return qb;
