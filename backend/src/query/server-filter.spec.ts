@@ -86,11 +86,25 @@ describe('applyServerFilters', () => {
       'ProfileProviderResult',
       'providerResult',
       'providerResult.profileId = profile.id AND providerResult.providerId = :providerId',
-      { providerId: 'provider-1' },
+    );
+    expect(qb.setParameter).toHaveBeenCalledWith('providerId', 'provider-1');
+    expect(qb.andWhere).toHaveBeenCalledWith('providerResult.reachable = true');
+    expect(qb.andWhere).toHaveBeenCalledWith('providerResult.checkedAt >= :providerFreshSince');
+    expect(qb.setParameter).toHaveBeenCalledWith('providerFreshSince', freshSince);
+  });
+
+  it('returns no rows explicitly when reachable=false is requested for a provider', () => {
+    const qb = makeQb();
+    applyServerFilters(
+      qb as any,
+      { reachable: false },
+      0.5,
+      { id: 'provider-1', freshSince: new Date() },
     );
     expect(qb.andWhere).toHaveBeenCalledWith('providerResult.reachable = true');
-    expect(qb.andWhere).toHaveBeenCalledWith('providerResult.checkedAt >= :providerFreshSince', {
-      providerFreshSince: freshSince,
+    expect(qb.andWhere).toHaveBeenCalledWith('1=0');
+    expect(qb.andWhere).not.toHaveBeenCalledWith('providerResult.reachable = :reachable', {
+      reachable: false,
     });
   });
 
@@ -163,6 +177,12 @@ describe('applyServerSort', () => {
     expect(qb.orderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'ASC', 'NULLS LAST');
   });
 
+  it('sorts by provider profile anycast score with confidence sort', () => {
+    const qb = makeQb();
+    applyServerSort(qb as any, 'confidence_desc', undefined, { id: 'provider-1' });
+    expect(qb.orderBy).toHaveBeenCalledWith('providerResult.anycastScore', 'DESC', 'NULLS LAST');
+  });
+
   it('sorts by provider profile latency without services', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'latency_desc', undefined, { id: 'provider-1' });
@@ -171,16 +191,23 @@ describe('applyServerSort', () => {
 
   it('sorts by provider service median and provider latency with services', () => {
     const qb = makeQb();
-    applyServerSort(qb as any, 'latency_asc', ['svc-1'], { id: 'provider-1' });
+    const freshSince = new Date('2026-12-16T00:00:00.000Z');
+    applyServerSort(
+      qb as any,
+      'latency_asc',
+      ['svc-1'],
+      { id: 'provider-1', freshSince },
+    );
     const [expr, alias] = qb.addSelect.mock.calls[0];
     expect(expr).toContain('profile_provider_service_results');
     expect(expr).toContain('r."providerId" = :providerId');
+    expect(expr).toContain('r."checkedAt" >= :providerFreshSince');
     expect(alias).toBe('svcmedian');
     expect(qb.orderBy).toHaveBeenCalledWith('svcmedian', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('providerResult.latencyMs', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.id', 'ASC');
-    expect(qb.setParameter).toHaveBeenCalledWith('providerId', 'provider-1');
     expect(qb.setParameter).toHaveBeenCalledWith('svcMedianIds', ['svc-1']);
+    expect(qb.setParameter).not.toHaveBeenCalledWith('providerId', 'provider-1');
   });
 });
 
@@ -201,6 +228,24 @@ describe('providerServiceDelaysByProfile', () => {
     });
     expect(result.get('p1')).toEqual({ 'svc-1': 12, 'svc-2': null });
     expect(result.get('p2')).toEqual({ 'svc-1': 34 });
+  });
+
+  it('filters provider service delays by freshness when supplied', async () => {
+    const find = jest.fn().mockResolvedValue([]);
+    const freshSince = new Date('2026-12-16T00:00:00.000Z');
+    await providerServiceDelaysByProfile(
+      { find } as any,
+      ['p1'],
+      'provider-1',
+      freshSince,
+    );
+    expect(find).toHaveBeenCalledWith({
+      where: {
+        providerId: 'provider-1',
+        profileId: expect.anything(),
+        checkedAt: expect.objectContaining({ _type: 'moreThanOrEqual', _value: freshSince }),
+      },
+    });
   });
 
   it('does not query for empty profile lists', async () => {

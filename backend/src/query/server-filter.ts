@@ -1,4 +1,4 @@
-import { In, Repository, SelectQueryBuilder } from 'typeorm';
+import { In, MoreThanOrEqual, Repository, SelectQueryBuilder } from 'typeorm';
 import { Profile } from '../profiles/profile.entity';
 import { ProfileProviderServiceResult } from '../scanner/profile-provider-service-result.entity';
 import { ProfileServiceResult } from '../scanner/profile-service-result.entity';
@@ -37,10 +37,17 @@ export async function providerServiceDelaysByProfile(
   repo: Repository<ProfileProviderServiceResult>,
   profileIds: string[],
   providerId: string,
+  freshSince?: Date,
 ): Promise<Map<string, Record<string, number | null>>> {
   const result = new Map<string, Record<string, number | null>>();
   if (!profileIds.length) return result;
-  const rows = await repo.find({ where: { providerId, profileId: In(profileIds) } });
+  const rows = await repo.find({
+    where: {
+      providerId,
+      profileId: In(profileIds),
+      ...(freshSince ? { checkedAt: MoreThanOrEqual(freshSince) } : {}),
+    },
+  });
   for (const row of rows) {
     const delays = result.get(row.profileId) ?? {};
     delays[row.serviceProfileId] = row.latencyMs ?? null;
@@ -58,16 +65,15 @@ export function applyServerFilters(
   qb.andWhere('profile.present = :present', { present: true });
 
   if (provider) {
+    qb.setParameter('providerId', provider.id);
     qb.innerJoin(
       'ProfileProviderResult',
       'providerResult',
       'providerResult.profileId = profile.id AND providerResult.providerId = :providerId',
-      { providerId: provider.id },
     );
     qb.andWhere('providerResult.reachable = true');
-    qb.andWhere('providerResult.checkedAt >= :providerFreshSince', {
-      providerFreshSince: provider.freshSince,
-    });
+    qb.setParameter('providerFreshSince', provider.freshSince);
+    qb.andWhere('providerResult.checkedAt >= :providerFreshSince');
   }
 
   if (filters.search) {
@@ -82,10 +88,11 @@ export function applyServerFilters(
   }
 
   if (filters.reachable !== undefined) {
-    qb.andWhere(
-      provider ? 'providerResult.reachable = :reachable' : 'profile.lastReachable = :reachable',
-      { reachable: filters.reachable },
-    );
+    if (provider) {
+      if (filters.reachable === false) qb.andWhere('1=0');
+    } else {
+      qb.andWhere('profile.lastReachable = :reachable', { reachable: filters.reachable });
+    }
   }
 
   if (filters.services?.length) {
@@ -122,7 +129,7 @@ export function applyServerSort(
   qb: SelectQueryBuilder<Profile>,
   sort?: string,
   services?: string[],
-  provider?: { id: string },
+  provider?: { id: string; freshSince?: Date },
 ): void {
   const isLatencySort = !sort || sort === 'latency_asc' || sort === 'latency_desc' || !KNOWN_SORTS.has(sort);
   if (isLatencySort && services?.length) {
@@ -131,11 +138,12 @@ export function applyServerSort(
       ? `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
         + `FROM profile_provider_service_results r WHERE r."profileId" = profile.id `
         + `AND r."providerId" = :providerId AND r.reachable `
+        + (provider.freshSince ? `AND r."checkedAt" >= :providerFreshSince ` : '')
         + `AND r."serviceProfileId" IN (:...svcMedianIds))`
       : `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
         + `FROM profile_service_results r WHERE r."profileId" = profile.id AND r.reachable `
         + `AND r."serviceProfileId" IN (:...svcMedianIds))`;
-    if (provider) qb.setParameter('providerId', provider.id);
+    if (provider?.freshSince) qb.setParameter('providerFreshSince', provider.freshSince);
     qb.setParameter('svcMedianIds', services);
     // Raw subqueries in orderBy() are parsed as property paths by TypeORM;
     // expose the expression under an alias and order by that alias.
