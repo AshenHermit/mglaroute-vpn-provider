@@ -397,8 +397,10 @@ export function ServersPage() {
                         <Badge variant="success">Yes</Badge>
                       ) : reachable === false ? (
                         <Badge variant="destructive">No</Badge>
-                      ) : (
+                      ) : providerMode ? (
                         <span className="text-muted-foreground">-</span>
+                      ) : (
+                        <Badge variant="secondary">Unknown</Badge>
                       )}
                     </TableCell>
                     <TableCell>
