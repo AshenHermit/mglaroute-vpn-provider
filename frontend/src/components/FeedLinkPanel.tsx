@@ -12,9 +12,17 @@ interface EnabledService {
   name: string;
 }
 
+interface Provider {
+  id: string;
+  slug: string;
+  name: string;
+  asn: string;
+}
+
 type FeedForm = {
   format: 'subscription' | 'json';
   protocol: string;
+  provider: string;
   reachable: string;
   anycast: string;
   sort: string;
@@ -35,6 +43,7 @@ const SORTS = [
 const INITIAL_FORM: FeedForm = {
   format: 'subscription',
   protocol: '',
+  provider: '',
   reachable: '',
   anycast: '',
   sort: 'latency_asc',
@@ -46,6 +55,7 @@ const INITIAL_FORM: FeedForm = {
 export function FeedLinkPanel() {
   const [form, setForm] = useState<FeedForm>(INITIAL_FORM);
   const [enabledServices, setEnabledServices] = useState<EnabledService[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -53,6 +63,9 @@ export function FeedLinkPanel() {
     api.get<EnabledService[]>('/api/online-services/enabled')
       .then((data) => setEnabledServices(Array.isArray(data) ? data : []))
       .catch(() => setEnabledServices([]));
+    api.get<Provider[]>('/api/providers')
+      .then((data) => setProviders(Array.isArray(data) ? data : []))
+      .catch(() => setProviders([]));
   }, []);
 
   const buildLink = () => {
@@ -60,6 +73,7 @@ export function FeedLinkPanel() {
     params.set('format', form.format);
     if (form.search.trim()) params.set('search', form.search.trim());
     if (form.protocol) params.set('protocol', form.protocol);
+    if (form.provider) params.set('provider', form.provider);
     if (form.reachable) params.set('reachable', form.reachable);
     if (form.anycast) params.set('anycast', form.anycast);
     if (form.services.length) params.set('services', form.services.join(','));
@@ -123,6 +137,23 @@ export function FeedLinkPanel() {
                 <SelectItem value="vmess">VMess</SelectItem>
                 <SelectItem value="ss">SS</SelectItem>
                 <SelectItem value="trojan">Trojan</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="feed-provider">Provider</Label>
+            <Select value={form.provider} onValueChange={(v) => setForm({ ...form, provider: v })}>
+              <SelectTrigger id="feed-provider"><SelectValue placeholder="Any" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">Any</SelectItem>
+                {providers.map((provider) => {
+                  const value = provider.slug || provider.id;
+                  return (
+                    <SelectItem key={provider.id} value={value}>
+                      {provider.name} ({provider.asn}, {provider.slug})
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
           </div>

@@ -17,6 +17,13 @@ import { Badge } from '../components/ui/badge';
 import { Loader2, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
 import { Alert, AlertDescription } from '../components/ui/alert';
 
+interface ProviderInfo {
+  id: string;
+  slug: string;
+  name: string;
+  asn: string;
+}
+
 interface Server {
   id: string;
   name: string;
@@ -31,6 +38,14 @@ interface Server {
   services: string[];
   servicesCheckedAt: string | null;
   lastScannedAt: string | null;
+  provider?: ProviderInfo | null;
+  latencyMs?: number | null;
+  anycastSamples?: number;
+}
+
+interface Provider extends ProviderInfo {
+  isp: string;
+  enabled: boolean;
 }
 
 interface EnabledService {
@@ -58,6 +73,7 @@ const SORT_COLUMNS: Record<string, string> = {
 export function ServersPage() {
   const [servers, setServers] = useState<Server[]>([]);
   const [enabledServices, setEnabledServices] = useState<EnabledService[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
@@ -67,6 +83,7 @@ export function ServersPage() {
   const [filters, setFilters] = useState({
     search: '',
     protocol: '',
+    provider: '',
     reachable: '',
     service: '',
     sortBy: 'latency',
@@ -83,6 +100,7 @@ export function ServersPage() {
       params.set('limit', pageSize.toString());
       if (filters.search) params.set('search', filters.search);
       if (filters.protocol) params.set('protocol', filters.protocol);
+      if (filters.provider) params.set('provider', filters.provider);
       if (filters.reachable) params.set('reachable', filters.reachable);
       if (filters.service) params.append('services[]', filters.service);
       const sortColumn = SORT_COLUMNS[filters.sortBy] || 'latency';
@@ -103,7 +121,7 @@ export function ServersPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, filters.search, filters.protocol, filters.reachable, filters.service, filters.sortBy, filters.sortOrder]);
+  }, [page, pageSize, filters.search, filters.protocol, filters.provider, filters.reachable, filters.service, filters.sortBy, filters.sortOrder]);
 
   useEffect(() => {
     const fetchEnabledServices = async () => {
@@ -115,6 +133,18 @@ export function ServersPage() {
       }
     };
     void fetchEnabledServices();
+  }, []);
+
+  useEffect(() => {
+    const fetchProviders = async () => {
+      try {
+        const rows = await api.get<Provider[]>('/api/providers');
+        setProviders(Array.isArray(rows) ? rows : []);
+      } catch {
+        // Provider labels are best-effort; raw values remain usable as filters.
+      }
+    };
+    void fetchProviders();
   }, []);
 
   const serviceNames = new Map(enabledServices.map((service) => [service.id, service.name]));
@@ -199,6 +229,25 @@ export function ServersPage() {
               </Select>
             </div>
             <div className="space-y-2">
+              <Label htmlFor="provider">Provider</Label>
+              <Select value={filters.provider} onValueChange={(v) => { setFilters({ ...filters, provider: v }); setPage(1); }}>
+                <SelectTrigger id="provider">
+                  <SelectValue placeholder="All providers" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">All</SelectItem>
+                  {providers.map((provider) => {
+                    const value = provider.slug || provider.id;
+                    return (
+                      <SelectItem key={provider.id} value={value}>
+                        {provider.name} ({provider.asn}, {provider.slug})
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
               <Label htmlFor="reachable">Reachable</Label>
               <Select value={filters.reachable} onValueChange={(v) => setFilters({ ...filters, reachable: v })}>
                 <SelectTrigger id="reachable">
@@ -270,6 +319,7 @@ export function ServersPage() {
                     Protocol <SortIcon column="protocol" />
                   </div>
                 </TableHead>
+                <TableHead>Provider</TableHead>
                 <TableHead className="cursor-pointer" onClick={() => handleSort('latency')}>
                   <div className="flex items-center gap-1">
                     Latency (ms) <SortIcon column="latency" />
@@ -287,13 +337,16 @@ export function ServersPage() {
             <TableBody>
               {servers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                  <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                     No servers found. Adjust filters or run a scan.
                   </TableCell>
                 </TableRow>
               ) : (
-                servers.map((server) => (
-                  <TableRow key={server.id}>
+                servers.map((server) => {
+                  const latency = server.provider ? server.latencyMs : server.latency;
+                  const anycastSamples = server.provider ? server.anycastSamples ?? 0 : server.anycastSampleCount;
+                  return (
+                    <TableRow key={server.id}>
                     <TableCell className="font-medium max-w-[200px] truncate" title={server.remarks || server.name}>
                       <div className="truncate">{server.remarks || server.name}</div>
                       {server.remarks && (
@@ -305,8 +358,18 @@ export function ServersPage() {
                     <TableCell>
                       <Badge variant="secondary">{(server.protocol || '').toUpperCase()}</Badge>
                     </TableCell>
+                    <TableCell>
+                      {server.provider ? (
+                        <div className="flex flex-col">
+                          <span className="truncate">{server.provider.name}</span>
+                          <span className="text-xs text-muted-foreground">{server.provider.asn}</span>
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">-</span>
+                      )}
+                    </TableCell>
                     <TableCell className="font-mono">
-                      {server.latency !== null && server.latency !== undefined ? `${server.latency}ms` : '-'}
+                      {latency !== null && latency !== undefined ? `${latency}ms` : '-'}
                     </TableCell>
                     <TableCell>
                       {server.reachable === true ? (
@@ -334,14 +397,15 @@ export function ServersPage() {
                       {server.anycastConfidence !== null && server.anycastConfidence !== undefined ? (
                         <div className="flex items-center gap-2">
                           <span className="font-mono">{server.anycastConfidence.toFixed(2)}</span>
-                          <span className="text-xs text-muted-foreground">({server.anycastSampleCount} samples)</span>
+                          <span className="text-xs text-muted-foreground">({anycastSamples} samples)</span>
                         </div>
                       ) : (
                         <span className="text-muted-foreground">-</span>
                       )}
                     </TableCell>
                   </TableRow>
-                ))
+                  );
+                })
               )}
             </TableBody>
           </Table>
