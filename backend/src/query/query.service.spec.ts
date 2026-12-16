@@ -209,4 +209,30 @@ describe('QueryService.queryServers', () => {
     });
     expect(result.servers[0]).not.toHaveProperty('latency');
   });
+
+  it('falls back to threshold 0.5 when settings anycastThreshold is 0', async () => {
+    const qb = qbMock();
+    const { service } = makeService(qb, undefined, { anycastThreshold: 0, providerResultExpirationSeconds: 900 });
+
+    await service.queryServers({ anycast: true });
+
+    expect(qb.andWhere).toHaveBeenCalledWith('profile.anycastScore >= :threshold', { threshold: 0.5 });
+  });
+
+  it('keeps the original Date for no-provider lastScannedAt', async () => {
+    const qb = qbMock();
+    const checkedAt = new Date('2026-11-24T10:00:00.000Z');
+    qb.getManyAndCount.mockResolvedValue([[
+      {
+        id: 'p-1', address: 'example.com', port: 443, protocol: 'vless',
+        name: 'example.com:443', remarks: null, lastLatencyMs: 12, lastReachable: true,
+        anycastScore: null, anycastSamples: 0, lastScannedAt: checkedAt,
+      },
+    ], 1]);
+    const { service } = makeService(qb);
+
+    const result = await service.queryServers({});
+
+    expect(result.servers[0].lastScannedAt).toBe(checkedAt);
+  });
 });

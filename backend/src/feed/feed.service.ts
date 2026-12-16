@@ -178,6 +178,7 @@ export class FeedService {
       where: { providerId, profileId: In(profileIds), checkedAt: MoreThanOrEqual(freshSince) },
     });
     for (const row of rows) {
+      if (row.checkedAt && new Date(row.checkedAt) < freshSince) continue;
       if (!result.has(row.profileId)) result.set(row.profileId, row);
     }
     return result;

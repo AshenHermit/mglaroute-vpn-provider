@@ -43,7 +43,7 @@ export class QueryService {
     const offset = (page - 1) * limit;
 
     const settings = await this.settingsRepository.findOne({ where: { id: 'singleton' } });
-    const threshold = Number(settings?.anycastThreshold ?? 0.5);
+    const threshold = settings?.anycastThreshold || 0.5;
 
     const provider = dto.provider ? await this.providersService.resolve(dto.provider) : null;
     if (dto.provider && !provider) return { servers: [], total: 0, page, limit };
@@ -109,7 +109,7 @@ export class QueryService {
         reachable: p.lastReachable,
         anycastConfidence: p.anycastScore,
         anycastSampleCount: p.anycastSamples,
-        lastScannedAt: iso(p.lastScannedAt),
+        lastScannedAt: p.lastScannedAt,
         services: p.serviceIds ?? [],
         serviceDelays: serviceDelays.get(p.id) ?? {},
         servicesCheckedAt: iso(p.servicesCheckedAt),
@@ -134,6 +134,7 @@ export class QueryService {
       where: { providerId, profileId: In(profileIds), checkedAt: MoreThanOrEqual(freshSince) },
     });
     for (const row of rows) {
+      if (row.checkedAt && new Date(row.checkedAt) < freshSince) continue;
       if (!result.has(row.profileId)) result.set(row.profileId, row);
     }
     return result;

@@ -315,6 +315,48 @@ describe('FeedService.generate — provider format', () => {
     expect(profileProviderResultRepository.find).toHaveBeenCalled();
   });
 
+  it('excludes stale provider result rows', async () => {
+    const { service, profileProviderResultRepository, profileProviderServiceResultRepository } = setup([profile()]);
+    profileProviderResultRepository.find.mockResolvedValue([{
+      profileId: 'p-1',
+      providerId: 'provider-1',
+      reachable: false,
+      latencyMs: null,
+      serviceIds: [],
+      anycastScore: null,
+      anycastSamples: 0,
+      resolvedIp: null,
+      servicesCheckedAt: null,
+      checkedAt: new Date('2026-11-24T10:00:00.000Z'),
+    }]);
+    profileProviderServiceResultRepository.find.mockResolvedValue([]);
+    const result = await service.generate({ format: 'json', provider: 'as8359' } as any);
+    const body = JSON.parse(result.body);
+    expect(body.servers[0]).toMatchObject({
+      provider: { id: 'provider-1', slug: 'as8359', name: 'Provider 1', asn: 'AS8359', isp: 'MTS' },
+      latencyMs: null,
+      reachable: null,
+      services: [],
+      serviceDelays: {},
+      anycastConfidence: null,
+      anycastSamples: 0,
+      resolvedIp: null,
+      servicesCheckedAt: null,
+      lastScannedAt: null,
+    });
+    expect(profileProviderResultRepository.find).toHaveBeenCalledWith({
+      where: {
+        providerId: 'provider-1',
+        profileId: expect.anything(),
+        checkedAt: expect.objectContaining({ _value: expect.any(Date) }),
+      },
+    });
+    const where = profileProviderResultRepository.find.mock.calls[0][0].where;
+    const opValue = (where.checkedAt as any)._value as Date;
+    expect(Date.now() - opValue.getTime()).toBeGreaterThanOrEqual(900_000);
+    expect(Date.now() - opValue.getTime()).toBeLessThan(901_000);
+  });
+
   it('keeps raw subscription links while using provider filtering', async () => {
     const { service } = setup([profile()]);
 
