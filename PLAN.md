@@ -121,7 +121,8 @@ New backend module `provider-proxies/` and provider scan integration in `scanner
 - Providers have unique `slug`; endpoints have protocol `socks5|http|https` (plain) or `vless|vmess|trojan|ss` (v2ray `configUri` only). `socks4` excluded.
 - Provider param on `/api/feed` and `/api/servers` (`provider=<id-or-slug>`) accepts id or slug.
 - Unknown or disabled provider → empty result (no error). Provider-scoped rows require fresh (within `providerResultExpirationSeconds`, default 900s) `reachable=true` rows; stale rows excluded. No direct/global fallback when `provider` is set; direct path unchanged without `provider`. Subscription format keeps target URIs unchanged.
-- Settings defaults: `geonodeSyncIntervalSeconds=3600` (min 60), `providerResultExpirationSeconds=900` (min 60).
+- Settings defaults: `geonodeSyncIntervalSeconds=3600` (min 60), `providerResultExpirationSeconds=900` (min 60), `serviceCheckExpirationSeconds=3600` (min 60) for provider service delays.
+- Scan resilience: provider scans cap at 200 `(profile, provider)` pairs per run and rotate leftovers; candidates yielding no target sample rotate instead of ending the chain; local session failures never persist endpoint failure; `lastCheckOk=false` retried after 10 min; duplicate endpoint → 409.
 - GeoNode sync: cron ticks every minute but only syncs when `geonodeSyncIntervalSeconds` elapsed; manual `POST /api/providers/sync`, per-provider refresh `POST /api/providers/:id/refresh`.
 - No CLIENT chain change: backend-only.
 

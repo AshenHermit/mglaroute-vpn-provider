@@ -2,7 +2,7 @@ import { Protocol } from '../profiles/profile.entity';
 import { SubscriptionStatus } from '../subscriptions/subscription.entity';
 import { computeProviderFingerprint } from '../provider-proxies/provider-fingerprint';
 import { XraySessionError } from './xray-delay.service';
-import { ProviderScanService } from './provider-scan.service';
+import { PROVIDER_SCAN_MAX_PAIRS, ProviderScanService } from './provider-scan.service';
 
 function providerFixture(id = 'prov-1') {
   return { id, name: id, isp: 'X', asn: 'AS1', enabled: true } as any;
@@ -167,21 +167,23 @@ describe('ProviderScanService', () => {
     expect(results[0].reachable).toBe(true);
     expect(results[0].latencyMs).toBe(42);
     expect(results[0].failureCode).toBeNull();
-    expect(h.endpoints[0].lastCheckOk).toBe(false);
+    // Local session failure is not an endpoint verdict: health stays unknown for e-1.
+    expect(h.endpoints[0].lastCheckOk).toBeNull();
     expect(h.endpoints[1].lastCheckOk).toBe(true);
     const row = storedRowOf(h, 'p-1', 'prov-1');
     expect(row).toBeDefined();
     expect(row.reachable).toBe(true);
   });
 
-  it('all candidates failing -> provider_dial_failed, no service checks', async () => {
+  it('all candidates failing -> provider_dial_failed, no service checks, no health poisoning', async () => {
     const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
     h.xrayDelay.probeDelay.mockRejectedValue(new XraySessionError('boom'));
     const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
     expect(results[0].reachable).toBe(false);
     expect(results[0].failureCode).toBe('provider_dial_failed');
     expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
-    expect(h.endpoints.every((e: any) => e.lastCheckOk === false)).toBe(true);
+    expect(h.endpoints.every((e: any) => e.lastCheckOk === null)).toBe(true);
+    expect(h.endpointRepo.save).not.toHaveBeenCalled();
   });
 
   it('target probeDelay null -> target_unreachable, no service checks, endpoint untouched', async () => {
@@ -192,6 +194,30 @@ describe('ProviderScanService', () => {
     expect(results[0].failureCode).toBe('target_unreachable');
     expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
     expect(h.endpoints[0].lastCheckOk).toBeNull();
+    expect(h.endpointRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('rotates to the next candidate when the chain yields no target sample', async () => {
+    const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
+    h.xrayDelay.probeDelay.mockResolvedValueOnce(null).mockResolvedValue(42);
+    const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(h.xrayDelay.withProxy).toHaveBeenCalledTimes(2);
+    expect(results[0].reachable).toBe(true);
+    expect(results[0].latencyMs).toBe(42);
+    expect(results[0].failureCode).toBeNull();
+    // The endpoint that produced no sample is not marked unhealthy.
+    expect(h.endpoints[0].lastCheckOk).toBeNull();
+    expect(h.endpoints[1].lastCheckOk).toBe(true);
+  });
+
+  it('reports target_unreachable only after all candidates yield no sample', async () => {
+    const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
+    h.xrayDelay.probeDelay.mockResolvedValue(null);
+    const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(h.xrayDelay.withProxy).toHaveBeenCalledTimes(2);
+    expect(results[0].reachable).toBe(false);
+    expect(results[0].failureCode).toBe('target_unreachable');
+    expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
     expect(h.endpointRepo.save).not.toHaveBeenCalled();
   });
 
@@ -231,13 +257,15 @@ describe('ProviderScanService', () => {
     warn.mockRestore();
   });
 
-  it('withProxy null (provider config failure) marks endpoint unhealthy and rotates', async () => {
+  it('withProxy null (local session failure) rotates without poisoning endpoint health', async () => {
     const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
     h.endpoints.forEach((e: any) => { e.__returnNullOnce = true; });
     const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
     expect(results[0].reachable).toBe(false);
     expect(results[0].failureCode).toBe('provider_dial_failed');
-    expect(h.endpoints.every((e: any) => e.lastCheckOk === false)).toBe(true);
+    expect(h.xrayDelay.withProxy).toHaveBeenCalledTimes(2);
+    expect(h.endpoints.every((e: any) => e.lastCheckOk === null)).toBe(true);
+    expect(h.endpointRepo.save).not.toHaveBeenCalled();
     expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
   });
 
@@ -322,5 +350,28 @@ describe('ProviderScanService', () => {
     });
     const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
     expect(results.map((r: any) => r.profileId)).toEqual(['p-1']);
+  });
+
+  it('caps pairs per run and rotates the remaining pairs to the next run', async () => {
+    const profiles = Array.from({ length: PROVIDER_SCAN_MAX_PAIRS + 5 }, (_, i) =>
+      profileFixture(`p-${String(i).padStart(3, '0')}`),
+    );
+    const h = createHarness({ profiles });
+
+    const first = await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(first).toHaveLength(PROVIDER_SCAN_MAX_PAIRS);
+    expect(h.svc.lastRunSkippedPairs).toBe(5);
+    expect(first[0].profileId).toBe('p-000');
+
+    const second = await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(second).toHaveLength(PROVIDER_SCAN_MAX_PAIRS);
+    expect(h.svc.lastRunSkippedPairs).toBe(5);
+    expect(second[0].profileId).toBe(`p-${String(PROVIDER_SCAN_MAX_PAIRS).padStart(3, '0')}`);
+  });
+
+  it('reports no skipped pairs when the pair count fits the budget', async () => {
+    const h = createHarness();
+    await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(h.svc.lastRunSkippedPairs).toBe(0);
   });
 });

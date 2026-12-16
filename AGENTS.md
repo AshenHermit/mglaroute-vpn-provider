@@ -43,19 +43,27 @@ Public: `GET /api/health`, `GET /api/auth/first-run`, `POST /api/auth/setup`, `P
 - Profiles: `GET /api/profiles`, `GET /api/profiles/:id`, `GET /api/profiles/subscription/:subscriptionId`
 - Online services: `GET|POST /api/online-services`, `GET /api/online-services/enabled`, `GET|PUT|DELETE /api/online-services/:id`. `testUrls` is jsonb `ServiceTestUrl[]` (`url`, `deepProbe`, `customBytes`, `bodyBytes`, `customSuccessCodes`, `successCodes`); legacy string[] decoded on read, migrated to rich jsonb at boot when `DB_SYNCHRONIZE=true`. HTTPS-only, bodyBytes clamped `0..1048576`.
 - Settings: `GET|PUT /api/settings` (includes `serviceProbeDeepEnabled` default true, `serviceProbeBodyBytes` default 32768, `serviceSuccessStatusCodes` default empty = any 2xx, `geonodeSyncIntervalSeconds` default 3600, `providerResultExpirationSeconds` default 900)
-- Scanner: `POST /api/scanner/run`, `GET /api/scanner/status`
+- Scanner: `POST /api/scanner/run`, `GET /api/scanner/status` (`lastScanResult`: `profilesScanned` = direct profile scans, `providerPairsScanned`, `providerPairsSkipped`, `details`)
 - Servers: `GET /api/servers` (`services[]` = all requested service IDs reachable, `anycast`, `limit`, `page`, `sort`, `search`, `protocol`, `reachable`, `provider` id-or-slug), `GET /api/servers/anycast`, `GET /api/servers/:id/anycast`. Rows carry `services: string[]` (reachable IDs, names stay editable in `online_services`) and `servicesCheckedAt`
 - Public feed: `GET /api/feed` — `format=subscription|json`, `search`, `protocol`, `reachable`, `anycast`, `services` (comma list), `sort`, `limit` (1..1000, default 200), `provider` (id or slug). Only `present` profiles from subscriptions with `status=active AND enabled=true`; dedup raw links; JSON carries scan details plus newest `anycast_scores.resolvedIp`.
-- Providers: `GET|POST /api/providers`, `GET|PUT|DELETE /api/providers/:id`, `GET|POST /api/providers/:id/endpoints`, `PUT|DELETE /api/providers/:id/endpoints/:endpointId`, `POST /api/providers/sync` (sync all GeoNode), `POST /api/providers/:id/refresh` (refresh one provider from GeoNode). Endpoint protocols: plain `socks5|http|https`; v2ray `vless|vmess|trojan|ss` via configUri; `socks4` excluded.
+- Providers: `GET|POST /api/providers`, `GET|PUT|DELETE /api/providers/:id`, `GET|POST /api/providers/:id/endpoints`, `PUT|DELETE /api/providers/:id/endpoints/:endpointId`, `POST /api/providers/sync` (sync all GeoNode), `POST /api/providers/:id/refresh` (refresh one provider from GeoNode). `:id`/`:providerId` accept provider uuid or slug; duplicate endpoint (same protocol/host/port) → 409. Endpoint protocols: plain `socks5|http|https`; v2ray `vless|vmess|trojan|ss` via configUri; `socks4` excluded.
 - Swagger UI: `/api/docs`
 
 ### Provider chain semantics
 
-- `provider` param on `/api/feed`, `/api/servers` accepts provider **id or slug**.
+- `provider` param on `/api/feed`, `/api/servers` accepts provider **id or slug** (slug lookups never touch the uuid `id` column).
 - Unknown or disabled provider → empty result: feed JSON `{generatedAt, count: 0, skipped: 0, servers: []}`, subscription body empty; servers `{servers: [], total: 0, page, limit}`. No error.
 - Provider-scoped results require a fresh `profile_provider_results.reachable = true` row with `checkedAt >= now - providerResultExpirationSeconds` (default 900s). Stale rows are excluded; profiles without fresh provider results are omitted. No direct/global fallback: when `provider` is set, only provider-proven rows are returned; direct path is used only without `provider`.
+- Provider **service** delays (`serviceDelays`, `sort=latency_asc|latency_desc` median) use the service-check window `serviceCheckExpirationSeconds` (default 3600s), not `providerResultExpirationSeconds`.
 - Subscription format with `provider`: only provider-proven profiles listed; target URIs unchanged (links still rebuilt from parsed target servers).
 - Frontend chain unchanged: no CLIENT chain change; backend-only.
+
+### Provider scan resilience
+
+- Provider scan budget: at most `PROVIDER_SCAN_MAX_PAIRS` (200) `(profile, provider)` pairs per run; leftovers rotate to the front of the next run. `lastScanResult.profilesScanned` counts direct profile scans only; provider pairs report `providerPairsScanned` / `providerPairsSkipped`.
+- Chain rotation: a candidate that dials but yields no target sample (`delay === null`) is rotated past; `target_unreachable` is only the final verdict after all candidates fail. Local `XraySessionError` / null proxy session rotate without persisting endpoint failure.
+- Endpoint health: `lastCheckOk=false` endpoints are excluded only for `UNHEALTHY_COOLDOWN_MS` (10 min) and then become eligible again; config-only failures (`buildProviderOutbound` null) persist as unhealthy.
+- Duplicate `(providerId, protocol, host, port)` endpoint inserts/updates map Postgres `23505` to HTTP 409.
 
 ## Data / invariants
 - Tables/entities: `users`, `subscriptions`, `profiles`, `online_services`, `profile_service_results`, `scanner_settings`, `scan_history`, `anycast_scores`, plus provider chain: `provider_proxies`, `provider_proxy_endpoints`, `profile_provider_results`, `profile_provider_service_results`.

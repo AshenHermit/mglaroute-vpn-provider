@@ -188,11 +188,17 @@ describe('QueryService.queryServers', () => {
         checkedAt: expect.objectContaining({ _value: freshSince }),
       },
     });
+    // Provider service delays follow the service-check window (3600s default), not 900s.
+    const serviceFreshSince = qb.setParameter.mock.calls
+      .find((call: any[]) => call[0] === 'providerServiceFreshSince')?.[1] as Date;
+    expect(serviceFreshSince).toBeInstanceOf(Date);
+    expect(Date.now() - serviceFreshSince.getTime()).toBeGreaterThanOrEqual(3_600_000);
+    expect(Date.now() - serviceFreshSince.getTime()).toBeLessThan(3_601_000);
     expect(profileProviderServiceResultRepository.find).toHaveBeenCalledWith({
       where: {
         providerId: 'provider-1',
         profileId: expect.anything(),
-        checkedAt: expect.objectContaining({ _value: freshSince }),
+        checkedAt: expect.objectContaining({ _value: serviceFreshSince }),
       },
     });
     expect(result.servers[0]).toMatchObject({
@@ -210,6 +216,28 @@ describe('QueryService.queryServers', () => {
     expect(lastScannedAt).not.toBe('null');
     expect(Date.now() - new Date(lastScannedAt).getTime()).toBeLessThan(60_000);
     expect(result.servers[0]).not.toHaveProperty('latency');
+  });
+
+  it('uses serviceCheckExpirationSeconds for provider service delays and 900s for provider results', async () => {
+    const qb = qbMock();
+    qb.getManyAndCount.mockResolvedValue([[[], 0]]);
+    const { service, profileProviderResultRepository, profileProviderServiceResultRepository } =
+      makeService(qb, undefined, {
+        anycastThreshold: 0.5,
+        providerResultExpirationSeconds: 900,
+        serviceCheckExpirationSeconds: 120,
+      });
+
+    await service.queryServers({ provider: 'as8359', services: ['svc-provider'] });
+
+    const resultFreshSince = profileProviderResultRepository.find.mock.calls[0][0].where
+      .checkedAt._value as Date;
+    const serviceFreshSince = profileProviderServiceResultRepository.find.mock.calls[0][0].where
+      .checkedAt._value as Date;
+    expect(Date.now() - resultFreshSince.getTime()).toBeGreaterThanOrEqual(900_000);
+    expect(Date.now() - resultFreshSince.getTime()).toBeLessThan(901_000);
+    expect(Date.now() - serviceFreshSince.getTime()).toBeGreaterThanOrEqual(120_000);
+    expect(Date.now() - serviceFreshSince.getTime()).toBeLessThan(121_000);
   });
 
   it('falls back to threshold 0.5 when settings anycastThreshold is 0', async () => {

@@ -29,7 +29,10 @@ export interface ServerFilters {
 
 export interface ProviderFilterContext {
   id: string;
+  /** Cutoff for `profile_provider_results` freshness (`providerResultExpirationSeconds`, default 900). */
   freshSince: Date;
+  /** Cutoff for `profile_provider_service_results` freshness (`serviceCheckExpirationSeconds`, default 3600). */
+  serviceFreshSince?: Date;
 }
 
 /** profileId -> { serviceId: latencyMs|null } for provider service result rows. */
@@ -129,21 +132,24 @@ export function applyServerSort(
   qb: SelectQueryBuilder<Profile>,
   sort?: string,
   services?: string[],
-  provider?: { id: string; freshSince?: Date },
+  provider?: { id: string; freshSince?: Date; serviceFreshSince?: Date },
 ): void {
   const isLatencySort = !sort || sort === 'latency_asc' || sort === 'latency_desc' || !KNOWN_SORTS.has(sort);
   if (isLatencySort && services?.length) {
     const dir = sort === 'latency_desc' ? 'DESC' : 'ASC';
+    // Service delays live in profile_provider_service_results and follow the service-check
+    // freshness window (default 3600s), not the provider result window (default 900s).
+    const serviceFreshSince = provider?.serviceFreshSince ?? provider?.freshSince;
     const medianExpr = provider
       ? `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
         + `FROM profile_provider_service_results r WHERE r."profileId" = profile.id `
         + `AND r."providerId" = :providerId AND r.reachable `
-        + (provider.freshSince ? `AND r."checkedAt" >= :providerFreshSince ` : '')
+        + (serviceFreshSince ? `AND r."checkedAt" >= :providerServiceFreshSince ` : '')
         + `AND r."serviceProfileId" IN (:...svcMedianIds))`
       : `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
         + `FROM profile_service_results r WHERE r."profileId" = profile.id AND r.reachable `
         + `AND r."serviceProfileId" IN (:...svcMedianIds))`;
-    if (provider?.freshSince) qb.setParameter('providerFreshSince', provider.freshSince);
+    if (serviceFreshSince) qb.setParameter('providerServiceFreshSince', serviceFreshSince);
     qb.setParameter('svcMedianIds', services);
     // Raw subqueries in orderBy() are parsed as property paths by TypeORM;
     // expose the expression under an alias and order by that alias.

@@ -192,22 +192,36 @@ describe('applyServerSort', () => {
   it('sorts by provider service median and provider latency with services', () => {
     const qb = makeQb();
     const freshSince = new Date('2026-12-16T00:00:00.000Z');
+    const serviceFreshSince = new Date('2026-12-15T23:00:00.000Z');
     applyServerSort(
       qb as any,
       'latency_asc',
       ['svc-1'],
-      { id: 'provider-1', freshSince },
+      { id: 'provider-1', freshSince, serviceFreshSince },
     );
     const [expr, alias] = qb.addSelect.mock.calls[0];
     expect(expr).toContain('profile_provider_service_results');
     expect(expr).toContain('r."providerId" = :providerId');
-    expect(expr).toContain('r."checkedAt" >= :providerFreshSince');
+    expect(expr).toContain('r."checkedAt" >= :providerServiceFreshSince');
+    expect(expr).not.toContain(':providerFreshSince');
     expect(alias).toBe('svcmedian');
     expect(qb.orderBy).toHaveBeenCalledWith('svcmedian', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('providerResult.latencyMs', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.id', 'ASC');
     expect(qb.setParameter).toHaveBeenCalledWith('svcMedianIds', ['svc-1']);
+    // Service delays use the service-check window (default 3600s), not the provider result window.
+    expect(qb.setParameter).toHaveBeenCalledWith('providerServiceFreshSince', serviceFreshSince);
+    expect(qb.setParameter).not.toHaveBeenCalledWith('providerFreshSince', freshSince);
     expect(qb.setParameter).not.toHaveBeenCalledWith('providerId', 'provider-1');
+  });
+
+  it('falls back to the provider result window when no service window is given', () => {
+    const qb = makeQb();
+    const freshSince = new Date('2026-12-16T00:00:00.000Z');
+    applyServerSort(qb as any, 'latency_asc', ['svc-1'], { id: 'provider-1', freshSince });
+    const [expr] = qb.addSelect.mock.calls[0];
+    expect(expr).toContain('r."checkedAt" >= :providerServiceFreshSince');
+    expect(qb.setParameter).toHaveBeenCalledWith('providerServiceFreshSince', freshSince);
   });
 });
 

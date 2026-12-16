@@ -283,13 +283,19 @@ describe('FeedService.generate — provider format', () => {
         checkedAt: expect.objectContaining({ _value: freshSince }),
       },
     });
+    const serviceFreshSince = profileProviderServiceResultRepository.find.mock
+      .calls[0][0].where.checkedAt._value as Date;
     expect(profileProviderServiceResultRepository.find).toHaveBeenCalledWith({
       where: {
         providerId: 'provider-1',
         profileId: expect.anything(),
-        checkedAt: expect.objectContaining({ _value: freshSince }),
+        checkedAt: expect.objectContaining({ _value: serviceFreshSince }),
       },
     });
+    // Service delays use serviceCheckExpirationSeconds (3600s default), not 900s.
+    expect(serviceFreshSince).toBeInstanceOf(Date);
+    expect(Date.now() - serviceFreshSince.getTime()).toBeGreaterThanOrEqual(3_600_000);
+    expect(Date.now() - serviceFreshSince.getTime()).toBeLessThan(3_601_000);
     const sortCall = qb.orderBy.mock.calls.find((args: any[]) => args[0] === 'providerResult.latencyMs');
     expect(sortCall).toBeDefined();
   });

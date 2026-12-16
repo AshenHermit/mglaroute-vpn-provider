@@ -24,6 +24,18 @@ const PLAIN_PROTOCOLS: ProviderEndpointProtocol[] = ['socks5', 'http', 'https'];
 const SUPPORTED_PROTOCOLS: ProviderEndpointProtocol[] = [...PLAIN_PROTOCOLS, ...V2RAY_PROTOCOLS];
 const HOST_PATTERN =
   /^(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3}|localhost)$/;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Postgres rejects non-uuid text compared with a uuid column, so guard before querying `id`. */
+export function isUuid(value: string | null | undefined): boolean {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  const err = error as { code?: string; driverError?: { code?: string } };
+  return err?.code === '23505' || err?.driverError?.code === '23505';
+}
 
 @Injectable()
 export class ProvidersService {
@@ -42,18 +54,28 @@ export class ProvidersService {
       : this.providersRepository.find();
   }
 
-  async findOne(id: string): Promise<ProviderProxy> {
-    const provider = await this.providersRepository.findOne({ where: { id } });
-    if (!provider) throw new NotFoundException(`Provider ${id} not found`);
+  async findOne(idOrSlug: string): Promise<ProviderProxy> {
+    const provider = await this.findByIdOrSlug(idOrSlug);
+    if (!provider) throw new NotFoundException(`Provider ${idOrSlug} not found`);
     return provider;
   }
 
   async resolve(idOrSlug: string): Promise<ProviderProxy | null> {
-    let provider = await this.providersRepository.findOne({ where: { id: idOrSlug } });
-    if (!provider) {
-      provider = await this.providersRepository.findOne({ where: { slug: idOrSlug } });
-    }
+    const provider = await this.findByIdOrSlug(idOrSlug);
     return provider?.enabled ? provider : null;
+  }
+
+  /**
+   * Lookup by uuid `id` or by `slug`. Non-uuid input only queries `slug`, because
+   * Postgres casts the parameter to uuid for the `id` column and throws otherwise.
+   */
+  private findByIdOrSlug(idOrSlug: string): Promise<ProviderProxy | null> {
+    if (!isUuid(idOrSlug)) {
+      return this.providersRepository.findOne({ where: { slug: idOrSlug } });
+    }
+    return this.providersRepository.findOne({
+      where: [{ id: idOrSlug }, { slug: idOrSlug }],
+    });
   }
 
   async syncAll(): Promise<GeoNodeSyncResult> {
@@ -96,7 +118,7 @@ export class ProvidersService {
     }
     if (nextSlug !== provider.slug) {
       const existing = await this.providersRepository.findOne({ where: { slug: nextSlug } });
-      if (existing && existing.id !== id) {
+      if (existing && existing.id !== provider.id) {
         throw new ConflictException(`Provider slug ${nextSlug} already exists`);
       }
     }
@@ -110,13 +132,17 @@ export class ProvidersService {
   }
 
   async listEndpoints(providerId: string): Promise<ProviderProxyEndpoint[]> {
-    await this.findOne(providerId);
-    return this.endpointsRepository.find({ where: { providerId } });
+    const provider = await this.findOne(providerId);
+    return this.endpointsRepository.find({ where: { providerId: provider.id } });
   }
 
   async findEndpoint(providerId: string, endpointId: string): Promise<ProviderProxyEndpoint> {
+    const provider = await this.findOne(providerId);
+    if (!isUuid(endpointId)) {
+      throw new NotFoundException(`Endpoint ${endpointId} not found`);
+    }
     const endpoint = await this.endpointsRepository.findOne({
-      where: { id: endpointId, providerId },
+      where: { id: endpointId, providerId: provider.id },
     });
     if (!endpoint) throw new NotFoundException(`Endpoint ${endpointId} not found`);
     return endpoint;
@@ -126,16 +152,16 @@ export class ProvidersService {
     providerId: string,
     dto: CreateProviderEndpointDto,
   ): Promise<ProviderProxyEndpoint> {
-    await this.findOne(providerId);
+    const provider = await this.findOne(providerId);
     const normalized = this.normalizeEndpoint(dto);
     const endpoint = this.endpointsRepository.create({
-      providerId,
+      providerId: provider.id,
       ...normalized,
       configUri: normalized.configUri ?? null,
       priority: dto.priority ?? 0,
       enabled: dto.enabled ?? true,
     });
-    return this.endpointsRepository.save(endpoint);
+    return this.saveEndpoint(endpoint);
   }
 
   async updateEndpoint(
@@ -155,12 +181,28 @@ export class ProvidersService {
     };
     const normalized = this.normalizeEndpoint(merged as CreateProviderEndpointDto);
     Object.assign(endpoint, dto, normalized);
-    return this.endpointsRepository.save(endpoint);
+    return this.saveEndpoint(endpoint);
   }
 
   async removeEndpoint(providerId: string, endpointId: string): Promise<void> {
     const endpoint = await this.findEndpoint(providerId, endpointId);
     await this.endpointsRepository.remove(endpoint);
+  }
+
+  /** Duplicate (providerId, protocol, host, port) surfaces as a 409 instead of a 500. */
+  private async saveEndpoint(
+    endpoint: ProviderProxyEndpoint,
+  ): Promise<ProviderProxyEndpoint> {
+    try {
+      return await this.endpointsRepository.save(endpoint);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ConflictException(
+          'Endpoint with the same protocol, host and port already exists for this provider',
+        );
+      }
+      throw error;
+    }
   }
 
   private normalizeAsn(raw: string): string {

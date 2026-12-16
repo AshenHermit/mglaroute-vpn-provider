@@ -72,7 +72,12 @@ export class FeedService {
     const freshSince = provider
       ? new Date(Date.now() - Number(settings?.providerResultExpirationSeconds ?? 900) * 1000)
       : undefined;
-    const providerContext = provider ? { id: provider.id, freshSince: freshSince as Date } : undefined;
+    const serviceFreshSince = provider
+      ? new Date(Date.now() - Number(settings?.serviceCheckExpirationSeconds ?? 3600) * 1000)
+      : undefined;
+    const providerContext = provider
+      ? { id: provider.id, freshSince: freshSince as Date, serviceFreshSince: serviceFreshSince as Date }
+      : undefined;
 
     const qb = this.profileRepository.createQueryBuilder('profile');
     qb.innerJoin('profile.subscription', 'subscription');
@@ -87,7 +92,7 @@ export class FeedService {
     const resolvedIps = await this.resolveIps(profileIds);
     const serviceDelays = provider
       ? await providerServiceDelaysByProfile(
-        this.profileProviderServiceResultRepository, profileIds, provider.id, freshSince)
+        this.profileProviderServiceResultRepository, profileIds, provider.id, serviceFreshSince)
       : await serviceDelaysByProfile(this.profileServiceResultRepository, profileIds);
     const providerRows = provider
       ? await this.resolveProviderResults(profileIds, provider.id, freshSince as Date)

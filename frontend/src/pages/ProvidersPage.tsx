@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import { api, getErrorMessage } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -146,7 +146,7 @@ export function ProvidersPage() {
     setLoading(true);
     setError('');
     try {
-      const rows = await api.get<Provider[]>('/providers');
+      const rows = await api.get<Provider[]>('/api/providers');
       setProviders(rows);
       setSelectedProviderId((current) => {
         if (current && rows.some((row) => row.id === current)) return current;
@@ -155,7 +155,7 @@ export function ProvidersPage() {
       await Promise.all(
         rows.map(async (provider) => {
           try {
-            const rows = await api.get<ProviderEndpoint[]>(`/providers/${provider.id}/endpoints`);
+            const rows = await api.get<ProviderEndpoint[]>(`/api/providers/${provider.id}/endpoints`);
             setEndpointCounts((current) => ({ ...current, [provider.id]: rows.length }));
           } catch {
             // Count stays unavailable for this provider; selection still loads its endpoints.
@@ -175,7 +175,7 @@ export function ProvidersPage() {
     const requestToken = ++endpointRequestToken.current;
     setEndpointsLoading(true);
     try {
-      const rows = await api.get<ProviderEndpoint[]>(`/providers/${providerId}/endpoints`);
+      const rows = await api.get<ProviderEndpoint[]>(`/api/providers/${providerId}/endpoints`);
       if (requestToken !== endpointRequestToken.current) return;
       setEndpoints(rows);
       setEndpointCounts((current) => ({ ...current, [providerId]: rows.length }));
@@ -259,9 +259,9 @@ export function ProvidersPage() {
         ...(providerDraft.slug.trim() ? { slug: providerDraft.slug.trim() } : {}),
       };
       if (editingProvider) {
-        await api.put(`/providers/${editingProvider.id}`, payload);
+        await api.put(`/api/providers/${editingProvider.id}`, payload);
       } else {
-        await api.post('/providers', payload);
+        await api.post('/api/providers', payload);
       }
       setProviderDialogOpen(false);
       await fetchProviders();
@@ -276,7 +276,7 @@ export function ProvidersPage() {
     if (!window.confirm(`Delete provider ${provider.name}?`)) return;
     setError('');
     try {
-      await api.delete(`/providers/${provider.id}`);
+      await api.delete(`/api/providers/${provider.id}`);
       if (selectedProviderId === provider.id) setSelectedProviderId(null);
       await fetchProviders();
     } catch (err) {
@@ -288,7 +288,7 @@ export function ProvidersPage() {
     setError('');
     setSyncResult('');
     try {
-      const result = await api.post<SyncResult>('/providers/sync');
+      const result = await api.post<SyncResult>('/api/providers/sync');
       setSyncResult(
         `Synced ${result?.providers ?? 0} providers, ${result?.endpoints ?? 0} endpoints, skipped ${result?.skippedSocks4 ?? 0} socks4`,
       );
@@ -302,7 +302,7 @@ export function ProvidersPage() {
     setError('');
     setSyncResult('');
     try {
-      const result = await api.post<SyncResult>(`/providers/${provider.id}/refresh`);
+      const result = await api.post<SyncResult>(`/api/providers/${provider.id}/refresh`);
       setSyncResult(
         `Refreshed ${provider.name}: ${result?.endpoints ?? 0} endpoints, skipped ${result?.skippedSocks4 ?? 0} socks4`,
       );
@@ -322,11 +322,11 @@ export function ProvidersPage() {
       const payload = endpointPayload(endpointDraft);
       if (editingEndpoint) {
         await api.put(
-          `/providers/${selectedProviderId}/endpoints/${editingEndpoint.id}`,
+          `/api/providers/${selectedProviderId}/endpoints/${editingEndpoint.id}`,
           payload,
         );
       } else {
-        await api.post(`/providers/${selectedProviderId}/endpoints`, payload);
+        await api.post(`/api/providers/${selectedProviderId}/endpoints`, payload);
       }
       setEndpointDialogOpen(false);
       await fetchEndpoints(selectedProviderId);
@@ -342,7 +342,7 @@ export function ProvidersPage() {
     if (!window.confirm('Delete this endpoint?')) return;
     setError('');
     try {
-      await api.delete(`/providers/${selectedProviderId}/endpoints/${endpoint.id}`);
+      await api.delete(`/api/providers/${selectedProviderId}/endpoints/${endpoint.id}`);
       await fetchEndpoints(selectedProviderId);
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to delete endpoint'));

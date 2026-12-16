@@ -91,15 +91,18 @@ export class ScannerService {
       }
 
       const providerResults = await this.providerScanService.scanAll(settings as any, concurrency, timeoutMs);
-      results.push(...providerResults);
 
       this.lastScanAt = new Date();
       this.nextScanAt = new Date(this.lastScanAt.getTime() + intervalSeconds * 1000);
       this.lastScanResult = {
+        // Direct profile scans only; provider chain pairs are reported separately so the
+        // number never double counts a profile that was also probed through a provider.
         profilesScanned: results.length,
         succeeded: results.filter((r) => !r.error).length,
         failed: results.filter((r) => Boolean(r.error)).length,
-        details: results,
+        providerPairsScanned: providerResults.length,
+        providerPairsSkipped: this.providerScanService.lastRunSkippedPairs ?? 0,
+        details: [...results, ...providerResults],
       };
     } finally {
       this.running = false;

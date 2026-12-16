@@ -4,10 +4,14 @@ import { ParserService } from '../scanner/parser.service';
 import { CreateProviderDto } from './dto/create-provider.dto';
 import { ProvidersService } from './providers.service';
 
+const PROVIDER_ID = '11111111-1111-4111-8111-111111111111';
+const DISABLED_PROVIDER_ID = '22222222-2222-4222-8222-222222222222';
+const ENDPOINT_ID = '33333333-3333-4333-8333-333333333333';
+
 function harness() {
   const providers = [
     {
-      id: 'provider-1',
+      id: PROVIDER_ID,
       slug: 'as8359',
       name: 'MTS',
       asn: 'AS8359',
@@ -15,7 +19,7 @@ function harness() {
       enabled: true,
     },
     {
-      id: 'provider-disabled',
+      id: DISABLED_PROVIDER_ID,
       slug: 'as1234',
       name: 'Disabled',
       asn: 'AS1234',
@@ -30,8 +34,13 @@ function harness() {
         : [...providers],
     ),
     findOne: jest.fn().mockImplementation(async ({ where }: any) => {
-      const match = providers.find(
-        (p) => p.id === where.id || p.slug === where.slug,
+      const clauses = Array.isArray(where) ? where : [where];
+      const match = providers.find((p) =>
+        clauses.some(
+          (clause: any) =>
+            (clause.id !== undefined && p.id === clause.id) ||
+            (clause.slug !== undefined && p.slug === clause.slug),
+        ),
       );
       return match || null;
     }),
@@ -59,15 +68,104 @@ function harness() {
   return { service, providerRepo, endpointRepo, geoNodeSyncService };
 }
 
+function uniqueViolation() {
+  return Object.assign(new Error('duplicate key value violates unique constraint'), {
+    code: '23505',
+  });
+}
+
 describe('ProvidersService', () => {
   it('resolves enabled providers by id or slug and ignores disabled providers', async () => {
     const { service } = harness();
 
-    await expect(service.resolve('provider-1')).resolves.toMatchObject({ id: 'provider-1' });
-    await expect(service.resolve('as8359')).resolves.toMatchObject({ id: 'provider-1' });
+    await expect(service.resolve(PROVIDER_ID)).resolves.toMatchObject({ id: PROVIDER_ID });
+    await expect(service.resolve('as8359')).resolves.toMatchObject({ id: PROVIDER_ID });
     await expect(service.resolve('missing')).resolves.toBeNull();
-    await expect(service.resolve('provider-disabled')).resolves.toBeNull();
+    await expect(service.resolve(DISABLED_PROVIDER_ID)).resolves.toBeNull();
     await expect(service.resolve('as1234')).resolves.toBeNull();
+  });
+
+  it('never queries the uuid id column for non-uuid input', async () => {
+    const { service, providerRepo } = harness();
+
+    await service.resolve('as8359');
+    await service.resolve('not-a-uuid-slug');
+
+    expect(providerRepo.findOne).toHaveBeenCalledTimes(2);
+    for (const [options] of providerRepo.findOne.mock.calls) {
+      expect(options.where).toEqual({ slug: expect.any(String) });
+      expect(JSON.stringify(options.where)).not.toContain('"id"');
+    }
+  });
+
+  it('queries id (with slug fallback) for uuid input', async () => {
+    const { service, providerRepo } = harness();
+
+    await expect(service.resolve(PROVIDER_ID)).resolves.toMatchObject({ id: PROVIDER_ID });
+
+    const where = providerRepo.findOne.mock.calls[0][0].where;
+    expect(Array.isArray(where)).toBe(true);
+    expect(where).toEqual([{ id: PROVIDER_ID }, { slug: PROVIDER_ID }]);
+  });
+
+  it('finds providers by slug and by uuid without hitting the id column for slugs', async () => {
+    const { service, providerRepo } = harness();
+
+    await expect(service.findOne('as8359')).resolves.toMatchObject({ id: PROVIDER_ID });
+    expect(providerRepo.findOne.mock.calls[0][0].where).toEqual({ slug: 'as8359' });
+
+    await expect(service.findOne(DISABLED_PROVIDER_ID)).resolves.toMatchObject({
+      id: DISABLED_PROVIDER_ID,
+    });
+  });
+
+  it('lists endpoints for a provider addressed by slug', async () => {
+    const { service, endpointRepo } = harness();
+
+    await service.listEndpoints('as8359');
+
+    expect(endpointRepo.find).toHaveBeenCalledWith({ where: { providerId: PROVIDER_ID } });
+  });
+
+  it('does not query endpoints for a non-uuid endpoint id', async () => {
+    const { service, endpointRepo } = harness();
+
+    await expect(service.findEndpoint('as8359', 'not-a-uuid')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(endpointRepo.findOne).not.toHaveBeenCalled();
+  });
+
+  it('maps duplicate endpoint inserts to a conflict', async () => {
+    const { service, endpointRepo } = harness();
+    endpointRepo.save.mockRejectedValueOnce(uniqueViolation());
+
+    await expect(
+      service.createEndpoint('as8359', {
+        protocol: 'socks5',
+        host: '1.2.3.4',
+        port: 1080,
+      } as any),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('maps duplicate endpoint updates to a conflict', async () => {
+    const { service, endpointRepo } = harness();
+    endpointRepo.findOne.mockResolvedValueOnce({
+      id: ENDPOINT_ID,
+      providerId: PROVIDER_ID,
+      protocol: 'socks5',
+      host: '1.2.3.4',
+      port: 1080,
+      configUri: null,
+      priority: 0,
+      enabled: true,
+    });
+    endpointRepo.save.mockRejectedValueOnce(uniqueViolation());
+
+    await expect(
+      service.updateEndpoint('as8359', ENDPOINT_ID, { host: '5.6.7.8' } as any),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('normalizes ASN and derives slug when slug omitted', async () => {
@@ -113,7 +211,7 @@ describe('ProvidersService', () => {
     const { service } = harness();
 
     await expect(
-      service.update('provider-disabled', { asn: '8359' }),
+      service.update('as1234', { asn: '8359' }),
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
@@ -121,7 +219,7 @@ describe('ProvidersService', () => {
     const { service } = harness();
 
     await expect(
-      service.createEndpoint('provider-1', {
+      service.createEndpoint(PROVIDER_ID, {
         protocol: 'socks4',
         host: '1.2.3.4',
         port: 1080,
@@ -133,7 +231,7 @@ describe('ProvidersService', () => {
     const { service } = harness();
 
     await expect(
-      service.createEndpoint('provider-1', {
+      service.createEndpoint(PROVIDER_ID, {
         protocol: 'socks5',
         host: 'not a host',
         port: 1080,
@@ -145,7 +243,7 @@ describe('ProvidersService', () => {
     const { service } = harness();
 
     await expect(
-      service.createEndpoint('provider-1', {
+      service.createEndpoint(PROVIDER_ID, {
         protocol: 'http',
         host: 'example.com',
         port: 70000,
@@ -156,13 +254,13 @@ describe('ProvidersService', () => {
   it('validates v2ray endpoint configUri and derives host/port', async () => {
     const { service, endpointRepo } = harness();
 
-    const created = await service.createEndpoint('provider-1', {
+    const created = await service.createEndpoint('as8359', {
       protocol: 'vless',
       configUri: 'vless://uuid@example.com:443?encryption=none&security=tls#RU',
     } as any);
 
     expect(created).toMatchObject({
-      providerId: 'provider-1',
+      providerId: PROVIDER_ID,
       protocol: 'vless',
       host: 'example.com',
       port: 443,
@@ -175,7 +273,7 @@ describe('ProvidersService', () => {
     const { service } = harness();
 
     await expect(
-      service.createEndpoint('provider-1', {
+      service.createEndpoint(PROVIDER_ID, {
         protocol: 'vmess',
         configUri: 'not-a-uri',
       } as any),
@@ -186,7 +284,7 @@ describe('ProvidersService', () => {
     const { service } = harness();
 
     await expect(
-      service.createEndpoint('provider-1', {
+      service.createEndpoint(PROVIDER_ID, {
         protocol: 'socks5',
         host: '1.2.3.4',
         port: 1080,

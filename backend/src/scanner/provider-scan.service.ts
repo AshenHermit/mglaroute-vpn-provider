@@ -21,6 +21,13 @@ import { resolveServiceUrls } from './service-urls';
 
 const AUTO_PATTERN = /anycast|auto/i;
 
+/**
+ * Upper bound of (profile, provider) pairs probed per scan run. Direct profile scans are
+ * not affected. Pairs beyond the budget rotate to the front of the next run, so a large
+ * provider pool never starves the same profiles forever.
+ */
+export const PROVIDER_SCAN_MAX_PAIRS = 200;
+
 /** Sanitized log detail: error name only, never raw message (may contain endpoint host/port/configUri). */
 function errorName(error: unknown): string {
   if (error instanceof Error) return error.name || 'Error';
@@ -53,6 +60,10 @@ interface SessionOutcome {
 @Injectable()
 export class ProviderScanService {
   private readonly logger = new Logger(ProviderScanService.name);
+  /** Pairs left out of the most recent run because of {@link PROVIDER_SCAN_MAX_PAIRS}. */
+  lastRunSkippedPairs = 0;
+  /** Rotating start offset so the budget covers different pairs on each run. */
+  private pairCursor = 0;
 
   constructor(
     @InjectRepository(ProviderProxy)
@@ -107,13 +118,30 @@ export class ProviderScanService {
         pairs.push({ profile, provider });
       }
     }
-    const results: Array<ProviderScanResult | null> = new Array(pairs.length).fill(null);
-    const workerCount = Math.max(1, Math.min(concurrency || 1, pairs.length || 1));
+    this.lastRunSkippedPairs = 0;
+    const budget = Math.min(PROVIDER_SCAN_MAX_PAIRS, pairs.length);
+    const scheduled: typeof pairs = [];
+    if (pairs.length > 0) {
+      const start = this.pairCursor % pairs.length;
+      for (let i = 0; i < budget; i++) {
+        scheduled.push(pairs[(start + i) % pairs.length]);
+      }
+      this.pairCursor = (start + budget) % pairs.length;
+    }
+    this.lastRunSkippedPairs = pairs.length - scheduled.length;
+    if (this.lastRunSkippedPairs > 0) {
+      this.logger.warn(
+        `provider scan budget reached: ${scheduled.length}/${pairs.length} pairs probed, `
+        + `${this.lastRunSkippedPairs} deferred to the next run`,
+      );
+    }
+    const results: Array<ProviderScanResult | null> = new Array(scheduled.length).fill(null);
+    const workerCount = Math.max(1, Math.min(concurrency || 1, scheduled.length || 1));
     let cursor = 0;
     const workers = Array.from({ length: workerCount }, async () => {
-      while (cursor < pairs.length) {
+      while (cursor < scheduled.length) {
         const index = cursor++;
-        const pair = pairs[index];
+        const pair = scheduled[index];
         const result = await this.scanPair(
           pair.profile,
           pair.provider,
@@ -155,6 +183,9 @@ export class ProviderScanService {
       let failureCode: string | null = null;
       let usedEndpoint: ProviderProxyEndpoint | null = null;
       let chainOutcome: SessionOutcome | null = null;
+      // A candidate that dialed through the provider but produced no target sample is not a
+      // provider failure: rotate to the next candidate and only then decide the verdict.
+      let sawNoSample = false;
 
       if (candidates.length === 0) {
         failureCode = 'provider_no_endpoints';
@@ -175,20 +206,21 @@ export class ProviderScanService {
             );
           } catch (error) {
             if (error instanceof XraySessionError) {
+              // Local core failure, not an endpoint verdict: rotate without poisoning health.
               this.logger.warn(`provider session failed (${errorName(error)}); rotating endpoint`);
-              await this.markEndpointUnhealthy(endpoint);
               continue;
             }
             throw error;
           }
           if (session === null) {
-            await this.markEndpointUnhealthy(endpoint);
+            // Local proxy session never came up: same as above, do not persist a failure.
+            this.logger.warn('provider session unavailable; rotating endpoint');
             continue;
           }
           if (session.delay === null) {
-            failureCode = 'target_unreachable';
-            reachable = false;
-            break;
+            this.logger.warn('provider chain returned no target sample; rotating endpoint');
+            sawNoSample = true;
+            continue;
           }
           reachable = true;
           latencyMs = session.delay;
@@ -196,7 +228,9 @@ export class ProviderScanService {
           chainOutcome = session;
           break;
         }
-        if (!reachable && failureCode === null) failureCode = 'provider_dial_failed';
+        if (!reachable && failureCode === null) {
+          failureCode = sawNoSample ? 'target_unreachable' : 'provider_dial_failed';
+        }
       }
 
       if (usedEndpoint) await this.markEndpointHealthy(usedEndpoint);

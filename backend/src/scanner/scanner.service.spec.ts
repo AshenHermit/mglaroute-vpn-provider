@@ -204,10 +204,29 @@ describe('ScannerService', () => {
     await h.service.runScan();
 
     expect(h.providerScan.scanAll).toHaveBeenCalledTimes(1);
-    expect(h.service.getStatus().lastScanResult.profilesScanned).toBeGreaterThanOrEqual(1);
-    expect(h.service.getStatus().lastScanResult.details).toEqual(
+    const lastScan = h.service.getStatus().lastScanResult;
+    // profilesScanned counts direct profile scans only; provider pairs are reported separately.
+    expect(lastScan.profilesScanned).toBe(1);
+    expect(lastScan.providerPairsScanned).toBe(1);
+    expect(lastScan.providerPairsSkipped).toBe(0);
+    expect(lastScan.details).toEqual(
       expect.arrayContaining([expect.objectContaining({ profileId: 'p-prov' })]),
     );
+  });
+
+  it('reports provider scan budget leftovers separately from direct profile scans', async () => {
+    const h = harness();
+    h.providerScan.scanAll.mockResolvedValue([
+      { profileId: 'p-prov', providerId: 'prov-1', reachable: true, latencyMs: 7, failureCode: null },
+    ]);
+    h.providerScan.lastRunSkippedPairs = 5;
+
+    await h.service.runScan();
+
+    const lastScan = h.service.getStatus().lastScanResult;
+    expect(lastScan.profilesScanned).toBe(1);
+    expect(lastScan.providerPairsScanned).toBe(1);
+    expect(lastScan.providerPairsSkipped).toBe(5);
   });
 
   it('uses an IP literal directly for anycast and never passes an empty inet', async () => {
