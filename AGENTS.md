@@ -18,16 +18,17 @@ Spec: `PLAN.md`. Task-by-task plan: `docs/superpowers/plans/2026-11-23-mglaroute
 - `subscriptions/` — subscription CRUD; `POST /:id/fetch` is partial (see gaps)
 - `profiles/` — parsed server profiles; list, `/:id`, `/subscription/:subscriptionId`
 - `online-services/` — named service profiles (test URLs) CRUD + `/enabled`
-- `scanner/` — parser, xray delay + service check through the same proxy session, DNS resolve, anycast score, `ScanHistory`, cron
+- `scanner/` — parser, xray delay + service check through the same proxy session, provider-chain scan, DNS resolve, anycast score, `ScanHistory`, cron
+- `provider-proxies/` — provider + endpoint pool CRUD, GeoNode sync/scheduling, endpoint selection, provider outbound builder
 - `query/` — filtered/sorted/paginated server query + anycast endpoints; shared filter/sort helper `server-filter.ts`
-- `feed/` — public server feed: raw subscription link rebuild, JSON details, `GET /api/feed`
+- `feed/` — public server feed: raw subscription link rebuild, JSON/details provider filtering, `GET /api/feed`
 - `settings/` — `scanner_settings` singleton (`id='singleton'`)
 - `health/` — `GET /api/health`
 - `common/` — postgres config/data-source, redis, http, guards (JWT / first-run / public), decorators, envelope interceptor + exception filter
 - `main.ts` — global prefix `/api`, CORS from `FRONTEND_URL`, `ValidationPipe` (whitelist, forbidNonWhitelisted, implicit conversion), Swagger at `/api/docs`
 
 `frontend/src/`
-- `pages/` — Setup, Login, Dashboard, Subscriptions, OnlineServices, Servers, Settings, Anycast
+- `pages/` — Setup, Login, Dashboard, Subscriptions, OnlineServices, Providers, Servers, Settings, Anycast
 - `components/ui/` — local shadcn-style Radix wrappers; `components/layout/` — Layout, ProtectedRoute/PublicRoute; `ErrorBoundary.tsx`
 - `lib/api.ts` — axios client; Bearer token from Zustand store; unwraps envelope `data`; 401 → clear auth + `/login`
 - `stores/auth.store.ts` — login/setup/first-run state, token + user persisted
@@ -41,14 +42,26 @@ Public: `GET /api/health`, `GET /api/auth/first-run`, `POST /api/auth/setup`, `P
 - Subscriptions: `GET|POST /api/subscriptions`, `GET|PUT|DELETE /api/subscriptions/:id`, `POST /api/subscriptions/:id/fetch` (partial)
 - Profiles: `GET /api/profiles`, `GET /api/profiles/:id`, `GET /api/profiles/subscription/:subscriptionId`
 - Online services: `GET|POST /api/online-services`, `GET /api/online-services/enabled`, `GET|PUT|DELETE /api/online-services/:id`. `testUrls` is jsonb `ServiceTestUrl[]` (`url`, `deepProbe`, `customBytes`, `bodyBytes`, `customSuccessCodes`, `successCodes`); legacy string[] decoded on read, migrated to rich jsonb at boot when `DB_SYNCHRONIZE=true`. HTTPS-only, bodyBytes clamped `0..1048576`.
-- Settings: `GET|PUT /api/settings` (includes `serviceProbeDeepEnabled` default true, `serviceProbeBodyBytes` default 32768, `serviceSuccessStatusCodes` default empty = any 2xx)
+- Settings: `GET|PUT /api/settings` (includes `serviceProbeDeepEnabled` default true, `serviceProbeBodyBytes` default 32768, `serviceSuccessStatusCodes` default empty = any 2xx, `geonodeSyncIntervalSeconds` default 3600, `providerResultExpirationSeconds` default 900)
 - Scanner: `POST /api/scanner/run`, `GET /api/scanner/status`
-- Servers: `GET /api/servers` (`services[]` = all requested service IDs reachable, `anycast`, `limit`, `page`, `sort`, `search`, `protocol`, `reachable`), `GET /api/servers/anycast`, `GET /api/servers/:id/anycast`. Rows carry `services: string[]` (reachable IDs, names stay editable in `online_services`) and `servicesCheckedAt`
-- Public feed: `GET /api/feed` — `format=subscription|json`, `search`, `protocol`, `reachable`, `anycast`, `services` (comma list), `sort`, `limit` (1..1000, default 200). Only `present` profiles from subscriptions with `status=active AND enabled=true`; dedup raw links; JSON carries scan details plus newest `anycast_scores.resolvedIp`.
+- Servers: `GET /api/servers` (`services[]` = all requested service IDs reachable, `anycast`, `limit`, `page`, `sort`, `search`, `protocol`, `reachable`, `provider` id-or-slug), `GET /api/servers/anycast`, `GET /api/servers/:id/anycast`. Rows carry `services: string[]` (reachable IDs, names stay editable in `online_services`) and `servicesCheckedAt`
+- Public feed: `GET /api/feed` — `format=subscription|json`, `search`, `protocol`, `reachable`, `anycast`, `services` (comma list), `sort`, `limit` (1..1000, default 200), `provider` (id or slug). Only `present` profiles from subscriptions with `status=active AND enabled=true`; dedup raw links; JSON carries scan details plus newest `anycast_scores.resolvedIp`.
+- Providers: `GET|POST /api/providers`, `GET|PUT|DELETE /api/providers/:id`, `GET|POST /api/providers/:id/endpoints`, `PUT|DELETE /api/providers/:id/endpoints/:endpointId`, `POST /api/providers/sync` (sync all GeoNode), `POST /api/providers/:id/refresh` (refresh one provider from GeoNode). Endpoint protocols: plain `socks5|http|https`; v2ray `vless|vmess|trojan|ss` via configUri; `socks4` excluded.
 - Swagger UI: `/api/docs`
 
+### Provider chain semantics
+
+- `provider` param on `/api/feed`, `/api/servers` accepts provider **id or slug**.
+- Unknown or disabled provider → empty result: feed JSON `{generatedAt, count: 0, skipped: 0, servers: []}`, subscription body empty; servers `{servers: [], total: 0, page, limit}`. No error.
+- Provider-scoped results require a fresh `profile_provider_results.reachable = true` row with `checkedAt >= now - providerResultExpirationSeconds` (default 900s). Stale rows are excluded; profiles without fresh provider results are omitted. No direct/global fallback: when `provider` is set, only provider-proven rows are returned; direct path is used only without `provider`.
+- Subscription format with `provider`: only provider-proven profiles listed; target URIs unchanged (links still rebuilt from parsed target servers).
+- Frontend chain unchanged: no CLIENT chain change; backend-only.
+
 ## Data / invariants
-- Tables/entities: `users`, `subscriptions`, `profiles`, `online_services`, `profile_service_results`, `scanner_settings`, `scan_history`, `anycast_scores`.
+- Tables/entities: `users`, `subscriptions`, `profiles`, `online_services`, `profile_service_results`, `scanner_settings`, `scan_history`, `anycast_scores`, plus provider chain: `provider_proxies`, `provider_proxy_endpoints`, `profile_provider_results`, `profile_provider_service_results`.
+- Provider chain tables: `provider_proxies` (unique `slug`, `name`, `asn`, `isp`, `enabled`); `provider_proxy_endpoints` (providerId, protocol, host, port, `configUri` nullable for v2ray protocols, `priority`, `enabled`, `lastCheckedAt`, `lastCheckOk`, `healthLatencyMs`); `profile_provider_results` PK `(profileId, providerId)` (reachable, latencyMs, serviceIds, servicesCheckedAt, servicesFingerprint, anycastWindow, anycastScore, anycastSamples, resolvedIp, failureCode, message, checkedAt); `profile_provider_service_results` PK `(profileId, providerId, serviceProfileId)`.
+- Settings defaults: `geonodeSyncIntervalSeconds=3600` (min 60) gates GeoNode sync; `providerResultExpirationSeconds=900` (min 60) is the freshness cutoff for provider-scoped results.
+- GeoNode sync: cron ticks every minute but only syncs when `geonodeSyncIntervalSeconds` elapsed; manual sync `POST /api/providers/sync`, per-provider refresh `POST /api/providers/:id/refresh`. Socks4 excluded from GeoNode pool.
 - Schema via TypeORM migrations (`backend/src/migrations/`, baseline `1765500000000-BaselineSchema` is idempotent and upgrades pre-migration `synchronize` databases). Prod runs migrations through the one-shot `migrate` compose service from `scripts/deploy-remote.sh` before `up`. `DB_SYNCHRONIZE=true` remains a dev-only kill-switch in `postgres-config.module.ts`; prod requires `false`. New changes: `pnpm --dir backend migration:generate` (needs a dev Postgres), review SQL, commit.
 - Parser accepts `vmess://` (base64 JSON), `vless://`, `ss://` (base64 and method:pass forms), `trojan://`, and base64-encoded clash-style YAML; bad lines skipped and counted, never abort whole parse.
 - Anycast = availability score 0..1 over the last 10 fresh service checks: `losses / window.length` (`profiles.anycastWindow jsonb boolean[]`). Regex `/anycast|auto/i` in `remarks`/`name` → `1.0`; `servicesFingerprint` change clears the window. `null` only for legacy/unscanned rows. Never a boolean.
@@ -78,7 +91,7 @@ Prod: `docker-compose -f docker-compose.prod.yml up -d`; first-run at `https://a
 Caddy only: `docker compose -f docker-compose.caddy.yml up -d` (needs external `proxy` network).
 
 ## Known gaps — do not claim done
-- `POST /api/subscriptions/:id/fetch` only downloads bytes; it does not parse or persist profiles.
+- ~~`POST /api/subscriptions/:id/fetch` only downloads bytes; it does not parse or persist profiles.~~ FIXED: fetches, parses, upserts profiles, marks missing ones, updates count/status (`subscriptions.service.ts`).
 - ~~Scanner reads `concurrency` but scans profiles sequentially; no concurrency cap implemented.~~ FIXED: worker pool honors concurrency.
 - ~~Cron interval fixed at 5 min; `intervalSeconds` setting is logged only, never applied.~~ FIXED: cron ticks every minute, gates on `intervalSeconds`.
 - `latencyThresholdMs` and `anycastMinSamples` retained for API/UI compatibility, unused by scanner. `delayMode` read by scanner but not persisted in settings DTO/entity.

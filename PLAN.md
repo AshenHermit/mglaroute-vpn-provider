@@ -113,6 +113,18 @@ window before the current check is recorded; cached service results add no entry
 5. **Frontend** — all pages wired to API
 6. **Polish** — docker, env config, tests, deploy notes
 
+## Provider chain (implemented)
+
+New backend module `provider-proxies/` and provider scan integration in `scanner/`.
+
+- New tables: `provider_proxies`, `provider_proxy_endpoints`, `profile_provider_results`, `profile_provider_service_results`.
+- Providers have unique `slug`; endpoints have protocol `socks5|http|https` (plain) or `vless|vmess|trojan|ss` (v2ray `configUri` only). `socks4` excluded.
+- Provider param on `/api/feed` and `/api/servers` (`provider=<id-or-slug>`) accepts id or slug.
+- Unknown or disabled provider → empty result (no error). Provider-scoped rows require fresh (within `providerResultExpirationSeconds`, default 900s) `reachable=true` rows; stale rows excluded. No direct/global fallback when `provider` is set; direct path unchanged without `provider`. Subscription format keeps target URIs unchanged.
+- Settings defaults: `geonodeSyncIntervalSeconds=3600` (min 60), `providerResultExpirationSeconds=900` (min 60).
+- GeoNode sync: cron ticks every minute but only syncs when `geonodeSyncIntervalSeconds` elapsed; manual `POST /api/providers/sync`, per-provider refresh `POST /api/providers/:id/refresh`.
+- No CLIENT chain change: backend-only.
+
 ## Open questions
 
 - Scanner: BullMQ queue vs plain cron. Default: plain `@nestjs/schedule` cron

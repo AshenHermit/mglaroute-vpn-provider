@@ -29,7 +29,8 @@ mglaroute VPN Server manages a fleet of VPN nodes sourced from v2rayN-compatible
 - **Real probing** — latency via TCP fallback or xray-core loopback proxy; DNS resolution recorded per profile.
 - **Service reachability** — named services with multiple test URLs are reachable only when **all** URLs return 2xx through the same proxy session. Results are cached per `serviceCheckExpirationSeconds` (default 3600s).
 - **Anycast score** — a `0..1` availability score over the last 10 fresh checks (`losses / window.length`), not a boolean. `anycast|auto` in remarks/name forces `1.0`.
-- **Admin panel** — setup, login, dashboard, subscriptions, online services, servers, anycast, settings.
+- **Provider chain** — admin-managed providers with endpoint pools (GeoNode sync), per-provider scan results, and `?provider=<id-or-slug>` filtering on `/api/feed` and `/api/servers`. Provider-scoped results require fresh (within `providerResultExpirationSeconds=900`) reachable results; no direct fallback. Direct path unchanged without `provider`.
+- **Admin panel** — setup, login, dashboard, subscriptions, online services, providers, servers, anycast, settings.
 - **Public feed** — `GET /api/feed` returns either rebuilt raw subscription links or detailed JSON, with filtering, sorting, and a configurable limit.
 - **Secure first run** — setup endpoint is blocked once an admin exists; everything except health, auth setup/login, and the feed requires a JWT.
 
@@ -54,6 +55,7 @@ backend/src/
   subscriptions/    subscription CRUD + fetch/parse
   profiles/         parsed server profiles
   online-services/  named services with test URLs
+  provider-proxies/  providers, endpoint pools, GeoNode sync, provider scan results
   scanner/          parser, xray probes, service checks, anycast score, cron
   query/            filtered/sorted/paginated server queries
   feed/             public subscription / JSON feed
@@ -125,6 +127,7 @@ pnpm --filter mglaroute-vpn-server-frontend lint
 | `/`                | Dashboard                          |
 | `/subscriptions`   | Subscription CRUD and manual fetch |
 | `/online-services` | Service profiles and test URLs     |
+| `/providers`      | Provider and endpoint pool management |
 | `/servers`         | Filtered server table              |
 | `/anycast`         | Anycast score overview             |
 | `/settings`        | Scanner settings                   |
@@ -155,6 +158,12 @@ All endpoints use the `/api` prefix. JSON responses are wrapped as `{ ok, code?,
 | `GET`                  | `/api/servers`                               | JWT    | Filtered, sorted, paginated servers    |
 | `GET`                  | `/api/servers/anycast`                       | JWT    | Anycast score list                     |
 | `GET`                  | `/api/servers/:id/anycast`                   | JWT    | Anycast detail for one profile         |
+| `GET`, `POST`          | `/api/providers`                            | JWT    | List / create providers                 |
+| `GET`, `PUT`, `DELETE` | `/api/providers/:id`                        | JWT    | Read / update / delete provider         |
+| `GET`, `POST`          | `/api/providers/:id/endpoints`              | JWT    | List / create provider endpoints        |
+| `PUT`, `DELETE`        | `/api/providers/:id/endpoints/:endpointId`  | JWT    | Update / delete provider endpoint       |
+| `POST`                 | `/api/providers/sync`                       | JWT    | Sync all GeoNode providers              |
+| `POST`                 | `/api/providers/:id/refresh`                | JWT    | Refresh one provider from GeoNode       |
 
 The feed returns a **raw body**, not the standard envelope:
 
@@ -164,6 +173,8 @@ curl "http://localhost:3000/api/feed?format=json&reachable=true&sort=latency_asc
 ```
 
 Supported feed/query filters include `search`, `protocol`, `reachable`, `anycast`, `services` (comma-separated IDs), `sort` (`latency_asc`, `confidence_desc`, `name_asc`, etc.), `page`/`limit` (feed limit `1..1000`, default `200`). When `services` is supplied, `latency_asc|latency_desc` sorts by the median latency across the requested services; JSON rows include `serviceDelays` per-service latency. Full request/response schemas are in Swagger at `/api/docs`.
+
+The feed and `/api/servers` also accept `provider=<id-or-slug>`. Unknown or disabled provider → empty result; provider-scoped rows require fresh (within `providerResultExpirationSeconds`, default 900s) reachable results; no direct fallback. Without `provider`, the direct path is unchanged.
 
 ## Configuration
 
@@ -216,7 +227,7 @@ The xray version is pinned in `backend/scripts/xray-assets.mjs` and verified by 
 
 > [!WARNING]
 >
-> - Schema is managed by TypeORM `synchronize` in dev. There is no migrations directory yet; with `DB_SYNCHRONIZE=false`, apply schema changes manually before upgrading.
+> - Schema is managed by TypeORM migrations (dev may use `DB_SYNCHRONIZE=true`; prod requires `DB_SYNCHRONIZE=false`). New schema changes: `pnpm --dir backend migration:generate`, review SQL, commit.
 > - The production compose file publishes PostgreSQL and Redis ports to the host for local access. Restrict firewall access or remove those port mappings.
 > - `anycastMinSamples` remains in the API/DB for compatibility but is unused. Region/country detection is intentionally out of scope.
 > - The client application (`mglaroute-vpn-client`) is planned but not part of this workspace.
