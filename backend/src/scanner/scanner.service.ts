@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import axios from 'axios';
@@ -24,6 +24,7 @@ import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { ProfilesService } from '../profiles/profiles.service';
 import { SettingsService } from '../settings/settings.service';
 import { markMissingParsedProfiles, upsertParsedProfiles } from './profile-upsert.helper';
+import { ProviderScanService } from './provider-scan.service';
 
 @Injectable()
 export class ScannerService {
@@ -52,6 +53,7 @@ export class ScannerService {
     private profilesService: ProfilesService,
     private settingsService: SettingsService,
     private xrayDelayService: XrayDelayService,
+    @Optional() private providerScanService?: ProviderScanService,
   ) {}
 
   isRunning(): boolean {
@@ -86,6 +88,11 @@ export class ScannerService {
           this.logger.error(`Scan failed for subscription ${sub.id}: ${err?.message || err}`);
           await this.subscriptionsService.markFetchError(sub.id, err?.message || String(err));
         }
+      }
+
+      if (this.providerScanService) {
+        const providerResults = await this.providerScanService.scanAll(settings as any, concurrency, timeoutMs);
+        results.push(...providerResults);
       }
 
       this.lastScanAt = new Date();

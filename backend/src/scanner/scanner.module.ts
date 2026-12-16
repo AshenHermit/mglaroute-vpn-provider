@@ -20,10 +20,15 @@ import { ProfilesModule } from '../profiles/profiles.module';
 import { SettingsModule } from '../settings/settings.module';
 import { OnlineServicesModule } from '../online-services/online-services.module';
 import { HttpModule } from '../common/http/http.module';
+import { ProviderProxy } from '../provider-proxies/provider.entity';
+import { ProviderProxyEndpoint } from '../provider-proxies/provider-endpoint.entity';
+import { ProfileProviderResult } from './profile-provider-result.entity';
+import { ProfileProviderServiceResult } from './profile-provider-service-result.entity';
+import { ProviderScanService } from './provider-scan.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([ScanHistory, ProfileServiceResult, AnycastScore, Subscription, Profile, OnlineService]),
+    TypeOrmModule.forFeature([ScanHistory, ProfileServiceResult, AnycastScore, Subscription, Profile, OnlineService, ProviderProxy, ProviderProxyEndpoint, ProfileProviderResult, ProfileProviderServiceResult]),
     SubscriptionsModule,
     ProfilesModule,
     SettingsModule,
@@ -40,7 +45,8 @@ import { HttpModule } from '../common/http/http.module';
     CronService,
     XrayDelayService,
     ServiceCheckService,
+    ProviderScanService,
   ],
-  exports: [ScannerService, ParserService],
+  exports: [ScannerService, ParserService, ProviderScanService],
 })
 export class ScannerModule {}
