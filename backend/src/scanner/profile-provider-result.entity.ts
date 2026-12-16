@@ -4,7 +4,6 @@ import {
   PrimaryColumn,
   ManyToOne,
   JoinColumn,
-  UpdateDateColumn,
 } from 'typeorm';
 import { Profile } from '../profiles/profile.entity';
 import { ProviderProxy } from '../provider-proxies/provider.entity';
@@ -58,6 +57,6 @@ export class ProfileProviderResult {
   @Column({ type: 'varchar', nullable: true })
   message: string | null;
 
-  @UpdateDateColumn({ name: 'checkedAt' })
+  @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   checkedAt: Date;
 }
