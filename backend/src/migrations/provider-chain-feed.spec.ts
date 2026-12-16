@@ -28,8 +28,8 @@ describe('ProviderChainFeed migration', () => {
     expect(sql).toContain('ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "geonodeSyncIntervalSeconds"');
     expect(sql).toContain('ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "providerResultExpirationSeconds"');
 
-    // Endpoints -> providers.
-    expect(sql).toContain('FOREIGN KEY ("providerId") REFERENCES provider_proxies("id") ON DELETE CASCADE');
+    // Endpoints -> providers: explicit FK to provider_proxies present in up().
+    expect(sql).toMatch(/FOREIGN KEY \("providerId"\) REFERENCES provider_proxies\("id"\) ON DELETE CASCADE/);
     // Provider results -> profiles and providers.
     expect(sql).toContain('FOREIGN KEY ("profileId") REFERENCES profiles("id") ON DELETE CASCADE');
     // Provider service results -> provider results (composite) and online_services.
@@ -41,7 +41,7 @@ describe('ProviderChainFeed migration', () => {
     expect(sql.toUpperCase()).not.toContain('DELETE FROM');
   });
 
-  it('down() drops only the new tables and two settings columns', async () => {
+  it('down() drops only the new tables and leaves baseline-owned settings columns intact', async () => {
     const { queries, queryRunner } = mockQueryRunner();
     const migration = new ProviderChainFeed1765843200000();
 
@@ -52,8 +52,10 @@ describe('ProviderChainFeed migration', () => {
     expect(sql).toContain('DROP TABLE IF EXISTS profile_provider_results');
     expect(sql).toContain('DROP TABLE IF EXISTS provider_proxy_endpoints');
     expect(sql).toContain('DROP TABLE IF EXISTS provider_proxies');
-    expect(sql).toContain('ALTER TABLE scanner_settings DROP COLUMN IF EXISTS "geonodeSyncIntervalSeconds"');
-    expect(sql).toContain('ALTER TABLE scanner_settings DROP COLUMN IF EXISTS "providerResultExpirationSeconds"');
+    // Baseline migration owns these settings columns; Task 2 rollback must not drop them.
+    expect(sql).not.toContain('DROP COLUMN');
+    expect(sql).not.toContain('geonodeSyncIntervalSeconds');
+    expect(sql).not.toContain('providerResultExpirationSeconds');
     expect(sql.toUpperCase()).not.toContain('DROP TABLE IF EXISTS profiles');
     expect(sql.toUpperCase()).not.toContain('DROP TABLE IF EXISTS scanner_settings');
   });

@@ -93,7 +93,5 @@ export class ProviderChainFeed1765843200000 implements MigrationInterface {
     await queryRunner.query(`DROP TABLE IF EXISTS profile_provider_results CASCADE;`);
     await queryRunner.query(`DROP TABLE IF EXISTS provider_proxy_endpoints CASCADE;`);
     await queryRunner.query(`DROP TABLE IF EXISTS provider_proxies CASCADE;`);
-    await queryRunner.query(`ALTER TABLE scanner_settings DROP COLUMN IF EXISTS "providerResultExpirationSeconds";`);
-    await queryRunner.query(`ALTER TABLE scanner_settings DROP COLUMN IF EXISTS "geonodeSyncIntervalSeconds";`);
   }
 }
