@@ -40,8 +40,15 @@ interface Server {
   lastScannedAt: string | null;
   provider?: ProviderInfo | null;
   latencyMs?: number | null;
-  anycastSamples?: number;
+  anycastSamples?: number | null;
+  providerLatencyMs?: number | null;
+  providerReachable?: boolean | null;
+  providerAnycastConfidence?: number | null;
+  providerAnycastSamples?: number | null;
 }
+
+const nullableNumber = (value: unknown): number | null =>
+  value === null || value === undefined ? null : Number(value);
 
 interface Provider extends ProviderInfo {
   isp: string;
@@ -110,9 +117,11 @@ export function ServersPage() {
       const rows = Array.isArray(result?.servers) ? result.servers : Array.isArray(result?.data) ? result.data : [];
       setServers(rows.map((server) => ({
         ...server,
-        anycastConfidence: server.anycastConfidence === null || server.anycastConfidence === undefined
-          ? null
-          : Number(server.anycastConfidence),
+        anycastConfidence: nullableNumber(server.anycastConfidence),
+        providerLatencyMs: nullableNumber(server.latencyMs),
+        providerReachable: server.reachable ?? null,
+        providerAnycastConfidence: nullableNumber(server.anycastConfidence),
+        providerAnycastSamples: nullableNumber(server.anycastSamples),
       })));
       setTotal(result?.total || 0);
       setError(null);
@@ -146,6 +155,16 @@ export function ServersPage() {
     };
     void fetchProviders();
   }, []);
+
+  const providerMode = Boolean(filters.provider);
+  const providerLatency = (server: Server): number | null =>
+    providerMode ? server.providerLatencyMs ?? null : server.latency ?? null;
+  const providerReachableValue = (server: Server): boolean | null =>
+    providerMode ? server.providerReachable ?? null : server.reachable ?? null;
+  const providerAnycastConfidence = (server: Server): number | null =>
+    providerMode ? server.providerAnycastConfidence ?? null : server.anycastConfidence ?? null;
+  const providerAnycastSamples = (server: Server): number | null =>
+    providerMode ? server.providerAnycastSamples ?? null : server.anycastSampleCount ?? null;
 
   const serviceNames = new Map(enabledServices.map((service) => [service.id, service.name]));
 
@@ -343,8 +362,10 @@ export function ServersPage() {
                 </TableRow>
               ) : (
                 servers.map((server) => {
-                  const latency = server.provider ? server.latencyMs : server.latency;
-                  const anycastSamples = server.provider ? server.anycastSamples ?? 0 : server.anycastSampleCount;
+                  const latency = providerLatency(server);
+                  const reachable = providerReachableValue(server);
+                  const anycastConfidence = providerAnycastConfidence(server);
+                  const anycastSamples = providerAnycastSamples(server);
                   return (
                     <TableRow key={server.id}>
                     <TableCell className="font-medium max-w-[200px] truncate" title={server.remarks || server.name}>
@@ -359,7 +380,7 @@ export function ServersPage() {
                       <Badge variant="secondary">{(server.protocol || '').toUpperCase()}</Badge>
                     </TableCell>
                     <TableCell>
-                      {server.provider ? (
+                      {providerMode && server.provider ? (
                         <div className="flex flex-col">
                           <span className="truncate">{server.provider.name}</span>
                           <span className="text-xs text-muted-foreground">{server.provider.asn}</span>
@@ -372,12 +393,12 @@ export function ServersPage() {
                       {latency !== null && latency !== undefined ? `${latency}ms` : '-'}
                     </TableCell>
                     <TableCell>
-                      {server.reachable === true ? (
+                      {reachable === true ? (
                         <Badge variant="success">Yes</Badge>
-                      ) : server.reachable === false ? (
+                      ) : reachable === false ? (
                         <Badge variant="destructive">No</Badge>
                       ) : (
-                        <Badge variant="secondary">Unknown</Badge>
+                        <span className="text-muted-foreground">-</span>
                       )}
                     </TableCell>
                     <TableCell>
@@ -394,10 +415,12 @@ export function ServersPage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      {server.anycastConfidence !== null && server.anycastConfidence !== undefined ? (
+                      {anycastConfidence !== null && anycastConfidence !== undefined ? (
                         <div className="flex items-center gap-2">
-                          <span className="font-mono">{server.anycastConfidence.toFixed(2)}</span>
-                          <span className="text-xs text-muted-foreground">({anycastSamples} samples)</span>
+                          <span className="font-mono">{anycastConfidence.toFixed(2)}</span>
+                          <span className="text-xs text-muted-foreground">
+                            ({anycastSamples ?? '-'} samples)
+                          </span>
                         </div>
                       ) : (
                         <span className="text-muted-foreground">-</span>
