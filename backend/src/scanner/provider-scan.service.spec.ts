@@ -41,8 +41,8 @@ function profileFixture(id = 'p-1') {
   } as any;
 }
 
-function onlineService(id: string, testUrls: string[]) {
-  return { id, name: id, isEnabled: true, testUrls } as any;
+function onlineService(id: string, testUrls: string[], isEnabled = true) {
+  return { id, name: id, isEnabled, testUrls } as any;
 }
 
 function settingsFixture() {
@@ -71,7 +71,12 @@ function createHarness(overrides: any = {}) {
   };
   const profileSave = jest.fn(async (v: any) => v);
   const profileRepo = { find: jest.fn(async () => profiles), save: profileSave };
-  const onlineServiceRepo = { find: jest.fn(async () => services) };
+  const onlineServiceRepo = { find: jest.fn(async (opts?: any) => {
+    const rows = (opts?.where?.isEnabled === true)
+      ? services.filter((s: any) => s.isEnabled !== false)
+      : services;
+    return rows;
+  }) };
   const pprStore = new Map<string, any>();
   const pprRepo = {
     find: jest.fn(async () => []),
@@ -100,8 +105,8 @@ function createHarness(overrides: any = {}) {
   };
   const xrayDelay = {
     isAvailable: jest.fn(() => true),
-    withProxy: jest.fn(async (_profile: any, _timeout: number, callback: any, _endpoint?: any) => {
-      return await callback({ protocol: 'http', host: '127.0.0.1', port: 0 });
+    withProxy: jest.fn(async (_profile: any, _timeout: number, callback: any, endpoint?: any) => {
+      return endpoint?.__returnNullOnce ? null : await callback({ protocol: 'http', host: '127.0.0.1', port: 0 });
     }),
     probeDelay: jest.fn(),
   };
@@ -198,6 +203,56 @@ describe('ProviderScanService', () => {
     expect(results[0].reachable).toBe(true);
     expect(h.endpoints[0].lastCheckOk).toBe(false);
     expect(h.endpoints[1].lastCheckOk).toBe(true);
+  });
+
+  it('non-XraySessionError service errors are stored as request_failed without endpoint rotation', async () => {
+    const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')], services: [onlineService('svc-1', ['https://a.test/'])] });
+    h.serviceCheck.checkServiceProfile.mockRejectedValueOnce(Object.assign(new Error('ECONNRESET 127.0.0.1:1080 socks://secret'), { code: 'ECONNRESET' }));
+    h.serviceCheck.checkServiceProfile.mockResolvedValue({ reachable: true, latencyMs: 5, failureCode: null, message: null });
+    const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(results[0].reachable).toBe(true);
+    expect(h.endpoints.some((e: any) => e.lastCheckOk === false)).toBe(false);
+    const saved = h.ppsrRepo.save.mock.calls.map((c: any[]) => c[0]);
+    expect(saved.find((r: any) => r.serviceProfileId === 'svc-1')).toMatchObject({
+      reachable: false,
+      failureCode: 'request_failed',
+    });
+  });
+
+  it('endpoint failure logs do not leak raw error message', async () => {
+    const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
+    const warn = jest.spyOn(require('@nestjs/common').Logger.prototype, 'warn').mockImplementation(() => undefined);
+    h.xrayDelay.probeDelay.mockImplementationOnce(() => Promise.reject(new XraySessionError('dial 127.0.0.1:1080 socks://secret')));
+    h.xrayDelay.probeDelay.mockResolvedValue(42);
+    await h.svc.scanAll(settingsFixture(), 1, 1000);
+    const joined = warn.mock.calls.map((c: any[]) => String(c[0])).join('\n');
+    expect(joined).not.toContain('127.0.0.1:1080');
+    expect(joined).not.toContain('socks://secret');
+    warn.mockRestore();
+  });
+
+  it('withProxy null (provider config failure) marks endpoint unhealthy and rotates', async () => {
+    const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
+    h.endpoints.forEach((e: any) => { e.__returnNullOnce = true; });
+    const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(results[0].reachable).toBe(false);
+    expect(results[0].failureCode).toBe('provider_dial_failed');
+    expect(h.endpoints.every((e: any) => e.lastCheckOk === false)).toBe(true);
+    expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
+  });
+
+  it('queries only enabled online services and excludes disabled ones from checks and anycast', async () => {
+    const h = createHarness({
+      services: [onlineService('svc-on', ['https://on.test/']), onlineService('svc-off', ['https://off.test/'], false)],
+    });
+    h.serviceCheck.checkServiceProfile.mockResolvedValue({ reachable: true, latencyMs: 5, failureCode: null, message: null });
+    const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
+    expect(h.onlineServiceRepo.find).toHaveBeenCalledWith({ where: { isEnabled: true } });
+    expect(h.serviceCheck.checkServiceProfile).toHaveBeenCalledTimes(1);
+    const row = storedRowOf(h, 'p-1', 'prov-1');
+    expect(row.serviceIds).toEqual(['svc-on']);
+    expect(row.anycastWindow).toEqual([false]);
+    expect(results[0].reachable).toBe(true);
   });
 
   it('stores serviceIds from service check outcomes and service result rows', async () => {

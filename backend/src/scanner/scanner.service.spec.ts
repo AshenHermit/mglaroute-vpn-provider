@@ -85,6 +85,7 @@ type Harness = {
   serviceCheck: any;
   getSpy: jest.SpyInstance;
   serviceResultRepo: any;
+  providerScan: any;
 };
 
 function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
@@ -129,6 +130,7 @@ function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
     }),
   };
   const okUrlSet = { current: new Set<string>() };
+  const providerScan = { scanAll: jest.fn().mockResolvedValue([]) };
   const serviceCheck = {
     checkServiceProfile: jest.fn(async (resolved: Array<{ url: string }>) => {
       const reachable = resolved.length > 0 && resolved.every((r) => okUrlSet.current.has(r.url));
@@ -166,11 +168,12 @@ function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
     {} as any,
     settingsService as any,
     xrayDelay as any,
+    providerScan as any,
   );
 
   return {
     service, subscriptionsRepo, profilesRepo, onlineRepo, historyRepo, parser, latency,
-    anycast, subscriptionsService, settingsService, xrayDelay, serviceCheck, getSpy, serviceResultRepo,
+    anycast, subscriptionsService, settingsService, xrayDelay, serviceCheck, getSpy, serviceResultRepo, providerScan,
   };
 }
 
@@ -192,6 +195,19 @@ describe('ScannerService', () => {
       expect(config).toMatchObject({ proxy: false });
       expect(url).toBe('https://sub.test/list');
     }
+  });
+
+  it('calls the required provider scanner and includes its results', async () => {
+    const h = harness();
+    h.providerScan.scanAll.mockResolvedValue([{ profileId: 'p-prov', providerId: 'prov-1', reachable: true, latencyMs: 7, failureCode: null }]);
+
+    await h.service.runScan();
+
+    expect(h.providerScan.scanAll).toHaveBeenCalledTimes(1);
+    expect(h.service.getStatus().lastScanResult.profilesScanned).toBeGreaterThanOrEqual(1);
+    expect(h.service.getStatus().lastScanResult.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ profileId: 'p-prov' })]),
+    );
   });
 
   it('uses an IP literal directly for anycast and never passes an empty inet', async () => {

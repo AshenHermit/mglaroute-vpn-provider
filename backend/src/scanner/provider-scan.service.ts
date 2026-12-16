@@ -20,13 +20,11 @@ import { decodeTestUrls } from '../online-services/service-test-url';
 import { resolveServiceUrls } from './service-urls';
 
 const AUTO_PATTERN = /anycast|auto/i;
-const SESSION_ERROR_PATTERN = /ECONNRESET|ECONNREFUSED|ERR_PROXY|socket hang up|network/i;
 
-function isSessionError(error: unknown): boolean {
-  if (error instanceof XraySessionError) return true;
-  const code = (error as { code?: string } | undefined)?.code ?? '';
-  const message = (error as Error | undefined)?.message ?? String(error ?? '');
-  return SESSION_ERROR_PATTERN.test(code) || SESSION_ERROR_PATTERN.test(message);
+/** Sanitized log detail: error name only, never raw message (may contain endpoint host/port/configUri). */
+function errorName(error: unknown): string {
+  if (error instanceof Error) return error.name || 'Error';
+  return typeof error === 'string' && error ? 'Error' : 'UnknownError';
 }
 
 export interface ProviderScanResult {
@@ -95,7 +93,7 @@ export class ProviderScanService {
         p.subscription.status === SubscriptionStatus.ACTIVE &&
         p.subscription.enabled !== false,
     );
-    const services = await this.onlineServiceRepository.find();
+    const services = await this.onlineServiceRepository.find({ where: { isEnabled: true } });
     const endpoints = await this.providerProxyEndpointRepository.find();
     const endpointByProvider = new Map<string, ProviderProxyEndpoint[]>();
     for (const endpoint of endpoints || []) {
@@ -176,8 +174,8 @@ export class ProviderScanService {
               endpoint,
             );
           } catch (error) {
-            if (isSessionError(error)) {
-              this.logger.warn(`provider endpoint failed: ${(error as Error)?.message ?? error}`);
+            if (error instanceof XraySessionError) {
+              this.logger.warn(`provider session failed (${errorName(error)}); rotating endpoint`);
               await this.markEndpointUnhealthy(endpoint);
               continue;
             }
@@ -285,9 +283,7 @@ export class ProviderScanService {
       };
     } catch (err) {
       this.logger.warn(
-        `provider scan failed for profile ${profile.id} provider ${provider.id}: ${
-          (err as Error)?.message ?? err
-        }`,
+        `provider scan failed for profile ${profile.id} provider ${provider.id} (${errorName(err)})`,
       );
       return {
         profileId: profile.id,
@@ -326,7 +322,7 @@ export class ProviderScanService {
             await this.serviceCheckService.checkServiceProfile(urls, proxy as any, timeoutMs),
           );
         } catch (error) {
-          if (isSessionError(error) || error instanceof XraySessionError) throw error;
+          if (error instanceof XraySessionError) throw error;
           outcomes.set(service.id, {
             reachable: false,
             latencyMs: 0,

@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import axios from 'axios';
@@ -53,7 +53,7 @@ export class ScannerService {
     private profilesService: ProfilesService,
     private settingsService: SettingsService,
     private xrayDelayService: XrayDelayService,
-    @Optional() private providerScanService?: ProviderScanService,
+    private providerScanService: ProviderScanService,
   ) {}
 
   isRunning(): boolean {
@@ -90,10 +90,8 @@ export class ScannerService {
         }
       }
 
-      if (this.providerScanService) {
-        const providerResults = await this.providerScanService.scanAll(settings as any, concurrency, timeoutMs);
-        results.push(...providerResults);
-      }
+      const providerResults = await this.providerScanService.scanAll(settings as any, concurrency, timeoutMs);
+      results.push(...providerResults);
 
       this.lastScanAt = new Date();
       this.nextScanAt = new Date(this.lastScanAt.getTime() + intervalSeconds * 1000);
