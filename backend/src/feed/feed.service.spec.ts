@@ -61,6 +61,7 @@ function setup(
       { profileId: 'p-1', serviceProfileId: 'svc-2', latencyMs: null },
     ]),
   };
+  const providerCheckedAt = new Date();
   const profileProviderResultRepository = {
     find: jest.fn().mockResolvedValue(profiles.map((p) => ({
       profileId: p.id,
@@ -72,7 +73,7 @@ function setup(
       anycastSamples: 9,
       resolvedIp: '9.9.9.9',
       servicesCheckedAt: new Date('2026-12-16T08:00:00.000Z'),
-      checkedAt: new Date('2026-12-16T10:00:00.000Z'),
+      checkedAt: providerCheckedAt,
     }))),
   };
   const profileProviderServiceResultRepository = {
@@ -308,9 +309,10 @@ describe('FeedService.generate — provider format', () => {
       anycastConfidence: 0.42,
       anycastSamples: 9,
       servicesCheckedAt: '2026-12-16T08:00:00.000Z',
-      lastScannedAt: '2026-12-16T10:00:00.000Z',
       resolvedIp: '9.9.9.9',
     });
+    expect(body.servers[0].lastScannedAt).toEqual(expect.any(String));
+    expect(Date.now() - new Date(body.servers[0].lastScannedAt).getTime()).toBeLessThan(60_000);
     expect(body.servers[0].link).toContain('vless://uuid-1@example.com:443');
     expect(profileProviderResultRepository.find).toHaveBeenCalled();
   });

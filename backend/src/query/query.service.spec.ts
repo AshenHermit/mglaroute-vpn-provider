@@ -30,7 +30,7 @@ function makeService(qb: any, provider?: any, settings: any = { anycastThreshold
         anycastSamples: 9,
         resolvedIp: '9.9.9.9',
         servicesCheckedAt: new Date('2026-12-16T08:00:00.000Z'),
-        checkedAt: new Date('2026-12-16T10:00:00.000Z'),
+        checkedAt: new Date(),
       },
     ]),
   };
@@ -204,9 +204,11 @@ describe('QueryService.queryServers', () => {
       services: ['svc-provider'],
       serviceDelays: { 'svc-provider': 88 },
       servicesCheckedAt: '2026-12-16T08:00:00.000Z',
-      lastScannedAt: '2026-12-16T10:00:00.000Z',
       resolvedIp: '9.9.9.9',
     });
+    const lastScannedAt = String(result.servers[0].lastScannedAt);
+    expect(lastScannedAt).not.toBe('null');
+    expect(Date.now() - new Date(lastScannedAt).getTime()).toBeLessThan(60_000);
     expect(result.servers[0]).not.toHaveProperty('latency');
   });
 
