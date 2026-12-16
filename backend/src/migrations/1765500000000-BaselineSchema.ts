@@ -5,7 +5,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * On a fresh database it creates every table/index/FK. On an existing
  * production database created by `synchronize` it only adds what is missing
- * (settings deep-probe columns, `profile_service_results`, and converts
+ * (settings deep-probe columns, provider sync/freshness columns, `profile_service_results`, and converts
  * `online_services.testUrls` from `text[]` to rich `jsonb`). Existing data is
  * never dropped or rewritten except for that `testUrls` type conversion.
  */
@@ -82,6 +82,8 @@ export class BaselineSchema1765500000000 implements MigrationInterface {
         "serviceProbeDeepEnabled" boolean NOT NULL DEFAULT true,
         "serviceProbeBodyBytes" integer NOT NULL DEFAULT 32768,
         "serviceSuccessStatusCodes" character varying NOT NULL DEFAULT '',
+        "geonodeSyncIntervalSeconds" integer NOT NULL DEFAULT 3600,
+        "providerResultExpirationSeconds" integer NOT NULL DEFAULT 900,
         "createdAt" TIMESTAMP NOT NULL DEFAULT now(),
         "updatedAt" TIMESTAMP NOT NULL DEFAULT now(),
         CONSTRAINT "PK_scanner_settings" PRIMARY KEY ("id")
@@ -91,6 +93,9 @@ export class BaselineSchema1765500000000 implements MigrationInterface {
     await queryRunner.query(`ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceProbeDeepEnabled" boolean NOT NULL DEFAULT true;`);
     await queryRunner.query(`ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceProbeBodyBytes" integer NOT NULL DEFAULT 32768;`);
     await queryRunner.query(`ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceSuccessStatusCodes" character varying NOT NULL DEFAULT '';`);
+    // Task 1 provider sync/freshness settings on pre-existing DBs.
+    await queryRunner.query(`ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "geonodeSyncIntervalSeconds" integer NOT NULL DEFAULT 3600;`);
+    await queryRunner.query(`ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "providerResultExpirationSeconds" integer NOT NULL DEFAULT 900;`);
 
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS profiles (

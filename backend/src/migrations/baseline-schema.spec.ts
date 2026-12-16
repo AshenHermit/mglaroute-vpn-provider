@@ -33,6 +33,9 @@ describe('BaselineSchema migration', () => {
     expect(sql).toContain('ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceProbeDeepEnabled"');
     expect(sql).toContain('ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceProbeBodyBytes"');
     expect(sql).toContain('ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "serviceSuccessStatusCodes"');
+    // Task 1 provider sync/freshness settings on pre-existing DBs.
+    expect(sql).toContain('ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "geonodeSyncIntervalSeconds"');
+    expect(sql).toContain('ALTER TABLE scanner_settings ADD COLUMN IF NOT EXISTS "providerResultExpirationSeconds"');
     // Legacy string[] -> rich jsonb conversion only runs for ARRAY columns.
     expect(sql).toContain("IF t = 'ARRAY'");
     expect(sql).toContain('jsonb_build_object');
