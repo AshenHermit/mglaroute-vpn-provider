@@ -2,8 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import axios from 'axios';
-import * as dns from 'dns';
-import * as net from 'net';
 import { Subscription, SubscriptionStatus } from '../subscriptions/subscription.entity';
 import { Profile } from '../profiles/profile.entity';
 import { OnlineService } from '../online-services/online-service.entity';
@@ -17,6 +15,7 @@ import { ProfileServiceResult } from './profile-service-result.entity';
 import { decodeTestUrls } from '../online-services/service-test-url';
 import { resolveServiceUrls } from './service-urls';
 import { AnycastService } from './anycast.service';
+import { resolveProfileIp } from './resolve-ip';
 import { XrayDelayService, XraySessionError } from './xray-delay.service';
 
 const XRAY_RETRY_ATTEMPTS = 3;
@@ -284,17 +283,6 @@ export class ScannerService {
   }
 
   private async resolveIp(address: string): Promise<string | null> {
-    if (net.isIP(address)) return address;
-    try {
-      const addresses = await dns.promises.resolve4(address);
-      return addresses[0] || null;
-    } catch {
-      try {
-        const addresses = await dns.promises.resolve6(address);
-        return addresses[0] || null;
-      } catch {
-        return null;
-      }
-    }
+    return resolveProfileIp(address);
   }
 }

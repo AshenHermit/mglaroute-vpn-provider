@@ -14,6 +14,13 @@ export interface AnycastCheckObservation {
 
 const AUTO_PATTERN = /anycast|auto/i;
 
+export function scoreAnycastWindow(window: boolean[], forced: boolean): number {
+  if (forced) return 1;
+  if (window.length === 0) return 0;
+  const losses = window.filter(Boolean).length;
+  return Math.round((losses / window.length) * 100) / 100;
+}
+
 @Injectable()
 export class AnycastService {
   constructor(
@@ -42,8 +49,7 @@ export class AnycastService {
     profile.anycastSamples = window.length;
 
     const forced = AUTO_PATTERN.test(`${profile.remarks || ''} ${profile.name || ''}`);
-    const losses = window.filter(Boolean).length;
-    const score = forced ? 1 : window.length === 0 ? 0 : Math.round((losses / window.length) * 100) / 100;
+    const score = scoreAnycastWindow(window, forced);
     profile.anycastScore = score;
     return score;
   }

@@ -1,4 +1,4 @@
-import { AnycastService } from './anycast.service';
+import { AnycastService, scoreAnycastWindow } from './anycast.service';
 
 function makeService() {
   const repo = {
@@ -106,5 +106,19 @@ describe('AnycastService.updateAnycastScore', () => {
       sampleCount: 4,
     }));
     expect(repo.save).toHaveBeenCalled();
+  });
+});
+
+describe('scoreAnycastWindow', () => {
+  it('returns 0 for an empty window', () => {
+    expect(scoreAnycastWindow([], false)).toBe(0);
+  });
+
+  it('returns 0.5 for [false, true] without forced', () => {
+    expect(scoreAnycastWindow([false, true], false)).toBe(0.5);
+  });
+
+  it('returns 1 for [false] when forced', () => {
+    expect(scoreAnycastWindow([false], true)).toBe(1);
   });
 });

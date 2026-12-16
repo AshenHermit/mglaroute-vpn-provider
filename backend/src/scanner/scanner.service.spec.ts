@@ -6,6 +6,7 @@ import { AnycastService } from './anycast.service';
 import { computeServicesFingerprint } from './service-fingerprint';
 import { ScannerService } from './scanner.service';
 import { XraySessionError } from './xray-delay.service';
+import { resolveProfileIp } from './resolve-ip';
 
 const SUB_ID = 'sub-1';
 const PROXY = { protocol: 'http', host: '127.0.0.1', port: 1080 } as const;
@@ -530,5 +531,19 @@ describe('ScannerService', () => {
     expect(h.serviceResultRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       profileId: 'p-1', serviceProfileId: 'svc-1', reachable: false, failureCode: 'http_status',
     }));
+  });
+});
+
+describe('resolveProfileIp', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it("resolves '127.0.0.1' without DNS", async () => {
+    await expect(resolveProfileIp('127.0.0.1')).resolves.toBe('127.0.0.1');
+  });
+
+  it('resolves a hostname via dns.promises.resolve4', async () => {
+    const resolve4 = jest.spyOn(dns.promises, 'resolve4').mockResolvedValue(['8.8.8.8']);
+    await expect(resolveProfileIp('example.com')).resolves.toBe('8.8.8.8');
+    expect(resolve4).toHaveBeenCalledWith('example.com');
   });
 });
