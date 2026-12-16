@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, getErrorMessage } from '../lib/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -152,6 +152,16 @@ export function ProvidersPage() {
         if (current && rows.some((row) => row.id === current)) return current;
         return rows[0]?.id ?? null;
       });
+      await Promise.all(
+        rows.map(async (provider) => {
+          try {
+            const rows = await api.get<ProviderEndpoint[]>(`/providers/${provider.id}/endpoints`);
+            setEndpointCounts((current) => ({ ...current, [provider.id]: rows.length }));
+          } catch {
+            // Count stays unavailable for this provider; selection still loads its endpoints.
+          }
+        }),
+      );
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to load providers'));
     } finally {
@@ -159,17 +169,24 @@ export function ProvidersPage() {
     }
   }
 
+  const endpointRequestToken = useRef(0);
+
   async function fetchEndpoints(providerId: string): Promise<void> {
+    const requestToken = ++endpointRequestToken.current;
     setEndpointsLoading(true);
     try {
       const rows = await api.get<ProviderEndpoint[]>(`/providers/${providerId}/endpoints`);
+      if (requestToken !== endpointRequestToken.current) return;
       setEndpoints(rows);
       setEndpointCounts((current) => ({ ...current, [providerId]: rows.length }));
     } catch (err) {
+      if (requestToken !== endpointRequestToken.current) return;
       setError(getErrorMessage(err, 'Failed to load endpoints'));
       setEndpoints([]);
     } finally {
-      setEndpointsLoading(false);
+      if (requestToken === endpointRequestToken.current) {
+        setEndpointsLoading(false);
+      }
     }
   }
 
@@ -181,7 +198,9 @@ export function ProvidersPage() {
     if (selectedProviderId) {
       void fetchEndpoints(selectedProviderId);
     } else {
+      endpointRequestToken.current += 1;
       setEndpoints([]);
+      setEndpointsLoading(false);
     }
   }, [selectedProviderId]);
 
@@ -699,7 +718,9 @@ export function ProvidersPage() {
                     <TableRow key={endpoint.id}>
                       <TableCell>{endpoint.protocol}</TableCell>
                       <TableCell className="font-mono">
-                        {endpoint.host}:{endpoint.port}
+                        {endpoint.host && endpoint.port
+                          ? `${endpoint.host}:${endpoint.port}`
+                          : '—'}
                       </TableCell>
                       <TableCell>{endpoint.priority}</TableCell>
                       <TableCell>
