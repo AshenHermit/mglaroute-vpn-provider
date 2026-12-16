@@ -64,4 +64,16 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsString()
   serviceSuccessStatusCodes?: string;
+
+  @ApiPropertyOptional({ default: 3600 })
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  geonodeSyncIntervalSeconds?: number;
+
+  @ApiPropertyOptional({ default: 900 })
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  providerResultExpirationSeconds?: number;
 }

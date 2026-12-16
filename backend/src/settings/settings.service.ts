@@ -27,6 +27,8 @@ export class SettingsService implements OnModuleInit {
         serviceProbeDeepEnabled: true,
         serviceProbeBodyBytes: 32768,
         serviceSuccessStatusCodes: '',
+        geonodeSyncIntervalSeconds: 3600,
+        providerResultExpirationSeconds: 900,
       });
       await this.settingsRepository.save(defaults);
     }

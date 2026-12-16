@@ -44,6 +44,12 @@ export class ScannerSettings {
   @Column({ type: 'varchar', default: '' })
   serviceSuccessStatusCodes: string;
 
+  @Column({ default: 3600 })
+  geonodeSyncIntervalSeconds: number;
+
+  @Column({ default: 900 })
+  providerResultExpirationSeconds: number;
+
   @CreateDateColumn()
   createdAt: Date;
 

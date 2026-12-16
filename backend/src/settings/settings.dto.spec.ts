@@ -20,4 +20,25 @@ describe('UpdateSettingsDto', () => {
     const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
     expect(errors).toHaveLength(0);
   });
+
+  it('accepts provider sync and freshness settings', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, {
+      geonodeSyncIntervalSeconds: 7200,
+      providerResultExpirationSeconds: 1800,
+    });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors).toHaveLength(0);
+  });
+
+  it('rejects geonodeSyncIntervalSeconds below 60', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, { geonodeSyncIntervalSeconds: 59 });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.some((error) => error.property === 'geonodeSyncIntervalSeconds')).toBe(true);
+  });
+
+  it('rejects providerResultExpirationSeconds of 0', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, { providerResultExpirationSeconds: 0 });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.some((error) => error.property === 'providerResultExpirationSeconds')).toBe(true);
+  });
 });
