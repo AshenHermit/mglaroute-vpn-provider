@@ -28,6 +28,10 @@ export class FeedQueryDto {
   search?: string;
 
   @IsOptional()
+  @IsString()
+  provider?: string;
+
+  @IsOptional()
   @IsIn([
     'latency_asc', 'latency_desc',
     'confidence_asc', 'confidence_desc',

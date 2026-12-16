@@ -1,5 +1,6 @@
 import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Profile } from '../profiles/profile.entity';
+import { ProfileProviderServiceResult } from '../scanner/profile-provider-service-result.entity';
 import { ProfileServiceResult } from '../scanner/profile-service-result.entity';
 
 /** profileId -> { serviceId: latencyMs|null } for all result rows of those profiles. */
@@ -26,12 +27,48 @@ export interface ServerFilters {
   anycast?: boolean;
 }
 
+export interface ProviderFilterContext {
+  id: string;
+  freshSince: Date;
+}
+
+/** profileId -> { serviceId: latencyMs|null } for provider service result rows. */
+export async function providerServiceDelaysByProfile(
+  repo: Repository<ProfileProviderServiceResult>,
+  profileIds: string[],
+  providerId: string,
+): Promise<Map<string, Record<string, number | null>>> {
+  const result = new Map<string, Record<string, number | null>>();
+  if (!profileIds.length) return result;
+  const rows = await repo.find({ where: { providerId, profileId: In(profileIds) } });
+  for (const row of rows) {
+    const delays = result.get(row.profileId) ?? {};
+    delays[row.serviceProfileId] = row.latencyMs ?? null;
+    result.set(row.profileId, delays);
+  }
+  return result;
+}
+
 export function applyServerFilters(
   qb: SelectQueryBuilder<Profile>,
   filters: ServerFilters,
   threshold: number,
+  provider?: ProviderFilterContext,
 ): void {
   qb.andWhere('profile.present = :present', { present: true });
+
+  if (provider) {
+    qb.innerJoin(
+      'ProfileProviderResult',
+      'providerResult',
+      'providerResult.profileId = profile.id AND providerResult.providerId = :providerId',
+      { providerId: provider.id },
+    );
+    qb.andWhere('providerResult.reachable = true');
+    qb.andWhere('providerResult.checkedAt >= :providerFreshSince', {
+      providerFreshSince: provider.freshSince,
+    });
+  }
 
   if (filters.search) {
     qb.andWhere(
@@ -45,20 +82,32 @@ export function applyServerFilters(
   }
 
   if (filters.reachable !== undefined) {
-    qb.andWhere('profile.lastReachable = :reachable', { reachable: filters.reachable });
+    qb.andWhere(
+      provider ? 'providerResult.reachable = :reachable' : 'profile.lastReachable = :reachable',
+      { reachable: filters.reachable },
+    );
   }
 
   if (filters.services?.length) {
-    qb.andWhere('profile.serviceIds @> :serviceIds::jsonb', {
-      serviceIds: JSON.stringify(filters.services),
-    });
+    qb.andWhere(
+      provider ? 'providerResult.serviceIds @> :serviceIds::jsonb' : 'profile.serviceIds @> :serviceIds::jsonb',
+      { serviceIds: JSON.stringify(filters.services) },
+    );
   }
 
   if (filters.anycast !== undefined) {
     if (filters.anycast === true) {
-      qb.andWhere('profile.anycastScore >= :threshold', { threshold });
+      qb.andWhere(
+        provider ? 'providerResult.anycastScore >= :threshold' : 'profile.anycastScore >= :threshold',
+        { threshold },
+      );
     } else {
-      qb.andWhere('(profile.anycastScore < :threshold OR profile.anycastScore IS NULL)', { threshold });
+      qb.andWhere(
+        provider
+          ? '(providerResult.anycastScore < :threshold OR providerResult.anycastScore IS NULL)'
+          : '(profile.anycastScore < :threshold OR profile.anycastScore IS NULL)',
+        { threshold },
+      );
     }
   }
 }
@@ -73,13 +122,20 @@ export function applyServerSort(
   qb: SelectQueryBuilder<Profile>,
   sort?: string,
   services?: string[],
+  provider?: { id: string },
 ): void {
   const isLatencySort = !sort || sort === 'latency_asc' || sort === 'latency_desc' || !KNOWN_SORTS.has(sort);
   if (isLatencySort && services?.length) {
     const dir = sort === 'latency_desc' ? 'DESC' : 'ASC';
-    const medianExpr = `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
-      + `FROM profile_service_results r WHERE r."profileId" = profile.id AND r.reachable `
-      + `AND r."serviceProfileId" IN (:...svcMedianIds))`;
+    const medianExpr = provider
+      ? `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
+        + `FROM profile_provider_service_results r WHERE r."profileId" = profile.id `
+        + `AND r."providerId" = :providerId AND r.reachable `
+        + `AND r."serviceProfileId" IN (:...svcMedianIds))`
+      : `(SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r."latencyMs") `
+        + `FROM profile_service_results r WHERE r."profileId" = profile.id AND r.reachable `
+        + `AND r."serviceProfileId" IN (:...svcMedianIds))`;
+    if (provider) qb.setParameter('providerId', provider.id);
     qb.setParameter('svcMedianIds', services);
     // Raw subqueries in orderBy() are parsed as property paths by TypeORM;
     // expose the expression under an alias and order by that alias.
@@ -87,19 +143,19 @@ export function applyServerSort(
     // alias would not match the ORDER BY reference.
     qb.addSelect(medianExpr, 'svcmedian');
     qb.orderBy('svcmedian', dir, 'NULLS LAST');
-    qb.addOrderBy('profile.lastLatencyMs', dir, 'NULLS LAST');
+    qb.addOrderBy(provider ? 'providerResult.latencyMs' : 'profile.lastLatencyMs', dir, 'NULLS LAST');
     qb.addOrderBy('profile.id', 'ASC');
     return;
   }
   switch (sort) {
     case 'latency_desc':
-      qb.orderBy('profile.lastLatencyMs', 'DESC', 'NULLS LAST');
+      qb.orderBy(provider ? 'providerResult.latencyMs' : 'profile.lastLatencyMs', 'DESC', 'NULLS LAST');
       break;
     case 'confidence_desc':
-      qb.orderBy('profile.anycastScore', 'DESC', 'NULLS LAST');
+      qb.orderBy(provider ? 'providerResult.anycastScore' : 'profile.anycastScore', 'DESC', 'NULLS LAST');
       break;
     case 'confidence_asc':
-      qb.orderBy('profile.anycastScore', 'ASC', 'NULLS LAST');
+      qb.orderBy(provider ? 'providerResult.anycastScore' : 'profile.anycastScore', 'ASC', 'NULLS LAST');
       break;
     case 'name_asc':
       qb.orderBy('profile.name', 'ASC', 'NULLS LAST');
@@ -127,6 +183,6 @@ export function applyServerSort(
       break;
     case 'latency_asc':
     default:
-      qb.orderBy('profile.lastLatencyMs', 'ASC', 'NULLS LAST');
+      qb.orderBy(provider ? 'providerResult.latencyMs' : 'profile.lastLatencyMs', 'ASC', 'NULLS LAST');
   }
 }

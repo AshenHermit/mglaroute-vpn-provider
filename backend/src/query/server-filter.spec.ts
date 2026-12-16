@@ -1,9 +1,10 @@
 import 'reflect-metadata';
-import { applyServerFilters, applyServerSort } from './server-filter';
+import { applyServerFilters, applyServerSort, providerServiceDelaysByProfile } from './server-filter';
 
 function makeQb() {
   return {
     andWhere: jest.fn().mockReturnThis(),
+    innerJoin: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     addOrderBy: jest.fn().mockReturnThis(),
     addSelect: jest.fn().mockReturnThis(),
@@ -63,6 +64,52 @@ describe('applyServerFilters', () => {
       { threshold: 0.7 },
     );
   });
+
+  it('keeps direct SQL unchanged without a provider', () => {
+    const qb = makeQb();
+    applyServerFilters(qb as any, { services: ['svc-1'], anycast: true }, 0.5);
+    expect(qb.innerJoin).not.toHaveBeenCalled();
+    const clauses = qb.andWhere.mock.calls.map((call) => String(call[0]));
+    expect(clauses.some((c) => c.includes('providerResult'))).toBe(false);
+  });
+
+  it('joins provider results with freshness and reachability when a provider is given', () => {
+    const qb = makeQb();
+    const freshSince = new Date('2026-12-16T00:00:00.000Z');
+    applyServerFilters(
+      qb as any,
+      {},
+      0.5,
+      { id: 'provider-1', freshSince },
+    );
+    expect(qb.innerJoin).toHaveBeenCalledWith(
+      'ProfileProviderResult',
+      'providerResult',
+      'providerResult.profileId = profile.id AND providerResult.providerId = :providerId',
+      { providerId: 'provider-1' },
+    );
+    expect(qb.andWhere).toHaveBeenCalledWith('providerResult.reachable = true');
+    expect(qb.andWhere).toHaveBeenCalledWith('providerResult.checkedAt >= :providerFreshSince', {
+      providerFreshSince: freshSince,
+    });
+  });
+
+  it('targets provider service ids and anycast score with a provider', () => {
+    const qb = makeQb();
+    applyServerFilters(
+      qb as any,
+      { services: ['svc-1'], anycast: true },
+      0.6,
+      { id: 'provider-1', freshSince: new Date() },
+    );
+    expect(qb.andWhere).toHaveBeenCalledWith(
+      'providerResult.serviceIds @> :serviceIds::jsonb',
+      { serviceIds: JSON.stringify(['svc-1']) },
+    );
+    expect(qb.andWhere).toHaveBeenCalledWith('providerResult.anycastScore >= :threshold', {
+      threshold: 0.6,
+    });
+  });
 });
 
 describe('applyServerSort', () => {
@@ -114,5 +161,52 @@ describe('applyServerSort', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'bogus');
     expect(qb.orderBy).toHaveBeenCalledWith('profile.lastLatencyMs', 'ASC', 'NULLS LAST');
+  });
+
+  it('sorts by provider profile latency without services', () => {
+    const qb = makeQb();
+    applyServerSort(qb as any, 'latency_desc', undefined, { id: 'provider-1' });
+    expect(qb.orderBy).toHaveBeenCalledWith('providerResult.latencyMs', 'DESC', 'NULLS LAST');
+  });
+
+  it('sorts by provider service median and provider latency with services', () => {
+    const qb = makeQb();
+    applyServerSort(qb as any, 'latency_asc', ['svc-1'], { id: 'provider-1' });
+    const [expr, alias] = qb.addSelect.mock.calls[0];
+    expect(expr).toContain('profile_provider_service_results');
+    expect(expr).toContain('r."providerId" = :providerId');
+    expect(alias).toBe('svcmedian');
+    expect(qb.orderBy).toHaveBeenCalledWith('svcmedian', 'ASC', 'NULLS LAST');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('providerResult.latencyMs', 'ASC', 'NULLS LAST');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('profile.id', 'ASC');
+    expect(qb.setParameter).toHaveBeenCalledWith('providerId', 'provider-1');
+    expect(qb.setParameter).toHaveBeenCalledWith('svcMedianIds', ['svc-1']);
+  });
+});
+
+describe('providerServiceDelaysByProfile', () => {
+  it('returns provider service latencies grouped by profile', async () => {
+    const find = jest.fn().mockResolvedValue([
+      { profileId: 'p1', serviceProfileId: 'svc-1', latencyMs: 12 },
+      { profileId: 'p1', serviceProfileId: 'svc-2', latencyMs: null },
+      { profileId: 'p2', serviceProfileId: 'svc-1', latencyMs: 34 },
+    ]);
+    const result = await providerServiceDelaysByProfile(
+      { find } as any,
+      ['p1', 'p2'],
+      'provider-1',
+    );
+    expect(find).toHaveBeenCalledWith({
+      where: { providerId: 'provider-1', profileId: expect.anything() },
+    });
+    expect(result.get('p1')).toEqual({ 'svc-1': 12, 'svc-2': null });
+    expect(result.get('p2')).toEqual({ 'svc-1': 34 });
+  });
+
+  it('does not query for empty profile lists', async () => {
+    const find = jest.fn();
+    const result = await providerServiceDelaysByProfile({ find } as any, [], 'provider-1');
+    expect(find).not.toHaveBeenCalled();
+    expect(result.size).toBe(0);
   });
 });

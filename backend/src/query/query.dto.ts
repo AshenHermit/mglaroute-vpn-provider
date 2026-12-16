@@ -47,6 +47,10 @@ export class QueryServersDto {
   protocol?: string;
 
   @IsOptional()
+  @IsString()
+  provider?: string;
+
+  @IsOptional()
   @Type(() => String)
   @Transform(({ value }) => toBoolean(value))
   @IsBoolean()
