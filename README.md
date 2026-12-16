@@ -64,7 +64,7 @@ backend/src/
 
 frontend/src/
   pages/            Setup, Login, Dashboard, Subscriptions, OnlineServices,
-                    Servers, Settings, Anycast
+                    Servers, Settings, Anycast, Providers
   components/       layout routes and local shadcn-style Radix UI wrappers
   lib/, stores/     axios client, envelope unwrapping, persisted auth state
 
