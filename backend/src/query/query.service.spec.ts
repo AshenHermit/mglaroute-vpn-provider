@@ -9,22 +9,65 @@ function qbMock() {
     getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
     addOrderBy: jest.fn().mockReturnThis(),
     addSelect: jest.fn().mockReturnThis(),
+    innerJoin: jest.fn().mockReturnThis(),
     setParameter: jest.fn().mockReturnThis(),
   };
   return qb;
 }
 
-function makeService(qb: any) {
+function makeService(qb: any, provider?: any, settings: any = { anycastThreshold: 0.5, providerResultExpirationSeconds: 900 }) {
   const profileRepository = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
-  const settingsRepository = { findOne: jest.fn().mockResolvedValue({ anycastThreshold: 0.5 }) };
-  return new QueryService(profileRepository as any, {} as any, settingsRepository as any,
-    { find: jest.fn().mockResolvedValue([]) } as any);
+  const settingsRepository = { findOne: jest.fn().mockResolvedValue(settings) };
+  const profileProviderResultRepository = {
+    find: jest.fn().mockResolvedValue([
+      {
+        profileId: 'p-1',
+        providerId: 'provider-1',
+        reachable: true,
+        latencyMs: 77,
+        serviceIds: ['svc-provider'],
+        anycastScore: 0.42,
+        anycastSamples: 9,
+        resolvedIp: '9.9.9.9',
+        servicesCheckedAt: new Date('2026-12-16T08:00:00.000Z'),
+        checkedAt: new Date('2026-12-16T10:00:00.000Z'),
+      },
+    ]),
+  };
+  const profileProviderServiceResultRepository = {
+    find: jest.fn().mockResolvedValue([
+      {
+        profileId: 'p-1',
+        providerId: 'provider-1',
+        serviceProfileId: 'svc-provider',
+        reachable: true,
+        latencyMs: 88,
+        checkedAt: new Date('2026-12-16T10:00:00.000Z'),
+      },
+    ]),
+  };
+  const providersService = {
+    resolve: jest.fn().mockResolvedValue(
+      provider === undefined ? { id: 'provider-1', slug: 'as8359', name: 'Provider 1', asn: 'AS8359', isp: 'MTS' } : provider,
+    ),
+  };
+  const service = new QueryService(
+    profileRepository as any,
+    {} as any,
+    settingsRepository as any,
+    { find: jest.fn().mockResolvedValue([]) } as any,
+    profileProviderResultRepository as any,
+    profileProviderServiceResultRepository as any,
+    providersService as any,
+  );
+  return { service, profileRepository, settingsRepository, providersService, profileProviderResultRepository,
+    profileProviderServiceResultRepository };
 }
 
 describe('QueryService.queryServers', () => {
   it('hides stale profiles and searches remarks, name and address', async () => {
     const qb = qbMock();
-    const service = makeService(qb);
+    const { service } = makeService(qb);
 
     await service.queryServers({ search: 'alpha' });
 
@@ -44,7 +87,7 @@ describe('QueryService.queryServers', () => {
         anycastScore: null, anycastSamples: 0, lastScannedAt: new Date(),
       },
     ], 1]);
-    const service = makeService(qb);
+    const { service } = makeService(qb);
 
     const result = await service.queryServers({});
 
@@ -62,7 +105,7 @@ describe('QueryService.queryServers', () => {
         serviceIds: ['svc-1', 'svc-2'], servicesCheckedAt: checkedAt,
       },
     ], 1]);
-    const service = makeService(qb);
+    const { service } = makeService(qb);
 
     const result = await service.queryServers({});
 
@@ -79,7 +122,7 @@ describe('QueryService.queryServers', () => {
         anycastScore: null, anycastSamples: 0, lastScannedAt: new Date(),
       },
     ], 1]);
-    const service = makeService(qb);
+    const { service } = makeService(qb);
 
     const result = await service.queryServers({});
 
@@ -89,7 +132,7 @@ describe('QueryService.queryServers', () => {
 
   it('filters by jsonb containment when services are requested', async () => {
     const qb = qbMock();
-    const service = makeService(qb);
+    const { service } = makeService(qb);
 
     await service.queryServers({ services: ['svc-1', 'svc-2'] });
 
@@ -98,5 +141,72 @@ describe('QueryService.queryServers', () => {
     expect(call).toBeDefined();
     expect(String(call[0])).toContain('@>');
     expect(call[1]).toEqual({ serviceIds: JSON.stringify(['svc-1', 'svc-2']) });
+  });
+
+  it('returns an empty page for an unknown or disabled provider', async () => {
+    const qb = qbMock();
+    const { service, profileRepository, providersService } = makeService(qb, null);
+
+    await expect(service.queryServers({ provider: 'missing', page: 2, limit: 10 }))
+      .resolves.toEqual({ servers: [], total: 0, page: 2, limit: 10 });
+    expect(providersService.resolve).toHaveBeenCalledWith('missing');
+    expect(profileRepository.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
+  it('projects provider metadata and per-provider values', async () => {
+    const qb = qbMock();
+    qb.getManyAndCount.mockResolvedValue([[
+      {
+        id: 'p-1', address: 'example.com', port: 443, protocol: 'vless',
+        name: 'example.com:443', remarks: 'Alpha', lastLatencyMs: 12, lastReachable: true,
+        anycastScore: 0.8, anycastSamples: 3, lastScannedAt: new Date('2026-11-24T10:00:00.000Z'),
+        serviceIds: ['svc-1'], servicesCheckedAt: new Date('2026-11-24T09:00:00.000Z'),
+      },
+    ], 1]);
+    const { service, providersService, profileProviderResultRepository,
+      profileProviderServiceResultRepository } = makeService(qb);
+
+    const result = await service.queryServers({ provider: 'as8359', services: ['svc-provider'] });
+
+    expect(providersService.resolve).toHaveBeenCalledWith('as8359');
+    expect(qb.innerJoin).toHaveBeenCalledWith(
+      'ProfileProviderResult',
+      'providerResult',
+      'providerResult.profileId = profile.id AND providerResult.providerId = :providerId',
+    );
+    expect(qb.andWhere).toHaveBeenCalledWith('providerResult.checkedAt >= :providerFreshSince');
+    expect(qb.setParameter).toHaveBeenCalledWith('providerId', 'provider-1');
+    const freshSince = qb.setParameter.mock.calls
+      .find((call: any[]) => call[0] === 'providerFreshSince')?.[1] as Date;
+    expect(freshSince).toBeInstanceOf(Date);
+    expect(Date.now() - freshSince.getTime()).toBeGreaterThanOrEqual(900_000);
+    expect(Date.now() - freshSince.getTime()).toBeLessThan(901_000);
+    expect(profileProviderResultRepository.find).toHaveBeenCalledWith({
+      where: {
+        providerId: 'provider-1',
+        profileId: expect.anything(),
+        checkedAt: expect.objectContaining({ _value: freshSince }),
+      },
+    });
+    expect(profileProviderServiceResultRepository.find).toHaveBeenCalledWith({
+      where: {
+        providerId: 'provider-1',
+        profileId: expect.anything(),
+        checkedAt: expect.objectContaining({ _value: freshSince }),
+      },
+    });
+    expect(result.servers[0]).toMatchObject({
+      provider: { id: 'provider-1', slug: 'as8359', name: 'Provider 1', asn: 'AS8359', isp: 'MTS' },
+      latencyMs: 77,
+      reachable: true,
+      anycastConfidence: 0.42,
+      anycastSamples: 9,
+      services: ['svc-provider'],
+      serviceDelays: { 'svc-provider': 88 },
+      servicesCheckedAt: '2026-12-16T08:00:00.000Z',
+      lastScannedAt: '2026-12-16T10:00:00.000Z',
+      resolvedIp: '9.9.9.9',
+    });
+    expect(result.servers[0]).not.toHaveProperty('latency');
   });
 });

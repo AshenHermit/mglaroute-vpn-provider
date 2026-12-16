@@ -38,6 +38,7 @@ export class FeedController {
       'port_asc', 'port_desc', 'protocol_asc', 'protocol_desc',
     ],
   })
+  @ApiQuery({ name: 'provider', required: false, type: String, description: 'Provider id or slug' })
   @ApiQuery({ name: 'limit', required: false, type: Number, example: 200 })
   async getFeed(@Query() dto: FeedQueryDto, @Res() res: Response): Promise<void> {
     const result = await this.feedService.generate(dto);

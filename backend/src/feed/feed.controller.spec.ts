@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { Reflector } from '@nestjs/core';
+import { DECORATORS } from '@nestjs/swagger/dist/constants';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator';
 import { FeedController } from './feed.controller';
 
@@ -15,5 +16,20 @@ describe('FeedController.getServices', () => {
     expect(json).toHaveBeenCalledWith(rows);
     expect(new Reflector().get(IS_PUBLIC_KEY, FeedController)).toBe(true);
     expect(new Reflector().get(IS_PUBLIC_KEY, FeedController.prototype.getServices)).toBeUndefined();
+  });
+});
+
+describe('FeedController.getFeed', () => {
+  it('documents the provider query parameter', () => {
+    const query = Reflect.getMetadata(DECORATORS.API_PARAMETERS, FeedController.prototype.getFeed) ?? [];
+    expect(query).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: 'provider',
+        in: 'query',
+        required: false,
+        type: String,
+        description: 'Provider id or slug',
+      }),
+    ]));
   });
 });

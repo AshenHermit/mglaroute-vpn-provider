@@ -1,11 +1,23 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, Not, IsNull } from 'typeorm';
+import { Repository, In, MoreThanOrEqual, Not, IsNull } from 'typeorm';
 import { Profile } from '../profiles/profile.entity';
 import { AnycastScore } from '../scanner/anycast-scores.entity';
 import { ScannerSettings } from '../settings/settings.entity';
 import { ProfileServiceResult } from '../scanner/profile-service-result.entity';
-import { applyServerFilters, applyServerSort, serviceDelaysByProfile } from './server-filter';
+import { ProfileProviderResult } from '../scanner/profile-provider-result.entity';
+import { ProfileProviderServiceResult } from '../scanner/profile-provider-service-result.entity';
+import { ProvidersService } from '../provider-proxies/providers.service';
+import {
+  applyServerFilters,
+  applyServerSort,
+  providerServiceDelaysByProfile,
+  serviceDelaysByProfile,
+} from './server-filter';
+
+function iso(value: Date | string | null | undefined): string | null {
+  return value ? new Date(value).toISOString() : null;
+}
 
 @Injectable()
 export class QueryService {
@@ -18,6 +30,11 @@ export class QueryService {
     private settingsRepository: Repository<ScannerSettings>,
     @InjectRepository(ProfileServiceResult)
     private profileServiceResultRepository: Repository<ProfileServiceResult>,
+    @InjectRepository(ProfileProviderResult)
+    private profileProviderResultRepository: Repository<ProfileProviderResult>,
+    @InjectRepository(ProfileProviderServiceResult)
+    private profileProviderServiceResultRepository: Repository<ProfileProviderServiceResult>,
+    private providersService: ProvidersService,
   ) {}
 
   async queryServers(dto: any) {
@@ -26,35 +43,77 @@ export class QueryService {
     const offset = (page - 1) * limit;
 
     const settings = await this.settingsRepository.findOne({ where: { id: 'singleton' } });
-    const threshold = settings?.anycastThreshold || 0.5;
+    const threshold = Number(settings?.anycastThreshold ?? 0.5);
+
+    const provider = dto.provider ? await this.providersService.resolve(dto.provider) : null;
+    if (dto.provider && !provider) return { servers: [], total: 0, page, limit };
+
+    const freshSince = provider
+      ? new Date(Date.now() - Number(settings?.providerResultExpirationSeconds ?? 900) * 1000)
+      : undefined;
+    const providerContext = provider ? { id: provider.id, freshSince: freshSince as Date } : undefined;
 
     const qb = this.profileRepository.createQueryBuilder('profile');
-    applyServerFilters(qb, dto, threshold);
-    applyServerSort(qb, dto.sort, dto.services);
+    applyServerFilters(qb, dto, threshold, providerContext);
+    applyServerSort(qb, dto.sort, dto.services, providerContext);
 
     const [profiles, total] = await qb
       .skip(offset)
       .take(limit)
       .getManyAndCount();
-    const serviceDelays = await serviceDelaysByProfile(
-      this.profileServiceResultRepository, profiles.map((p) => p.id));
+    const profileIds = profiles.map((p) => p.id);
+    const serviceDelays = provider
+      ? await providerServiceDelaysByProfile(
+        this.profileProviderServiceResultRepository, profileIds, provider.id, freshSince)
+      : await serviceDelaysByProfile(this.profileServiceResultRepository, profileIds);
+    const providerRows = provider
+      ? await this.resolveProviderResults(profileIds, provider.id, freshSince as Date)
+      : new Map<string, ProfileProviderResult>();
 
-    const servers = profiles.map((p) => ({
-      id: p.id,
-      address: p.address,
-      port: p.port,
-      protocol: p.protocol,
-      name: p.name,
-      remarks: p.remarks,
-      latency: p.lastLatencyMs,
-      reachable: p.lastReachable,
-      anycastConfidence: p.anycastScore,
-      anycastSampleCount: p.anycastSamples,
-      lastScannedAt: p.lastScannedAt,
-      services: p.serviceIds ?? [],
-      serviceDelays: serviceDelays.get(p.id) ?? {},
-      servicesCheckedAt: p.servicesCheckedAt ? p.servicesCheckedAt.toISOString() : null,
-    }));
+    const servers = provider
+      ? profiles.map((p) => {
+        const result = providerRows.get(p.id);
+        return {
+          id: p.id,
+          address: p.address,
+          port: p.port,
+          protocol: p.protocol,
+          name: p.name,
+          remarks: p.remarks,
+          provider: {
+            id: provider.id,
+            slug: provider.slug,
+            name: provider.name,
+            asn: provider.asn,
+            isp: provider.isp,
+          },
+          latencyMs: result?.latencyMs ?? null,
+          reachable: result?.reachable ?? null,
+          anycastConfidence: result?.anycastScore ?? null,
+          anycastSamples: result?.anycastSamples ?? 0,
+          resolvedIp: result?.resolvedIp ?? null,
+          services: result?.serviceIds ?? [],
+          serviceDelays: serviceDelays.get(p.id) ?? {},
+          servicesCheckedAt: iso(result?.servicesCheckedAt),
+          lastScannedAt: iso(result?.checkedAt),
+        };
+      })
+      : profiles.map((p) => ({
+        id: p.id,
+        address: p.address,
+        port: p.port,
+        protocol: p.protocol,
+        name: p.name,
+        remarks: p.remarks,
+        latency: p.lastLatencyMs,
+        reachable: p.lastReachable,
+        anycastConfidence: p.anycastScore,
+        anycastSampleCount: p.anycastSamples,
+        lastScannedAt: iso(p.lastScannedAt),
+        services: p.serviceIds ?? [],
+        serviceDelays: serviceDelays.get(p.id) ?? {},
+        servicesCheckedAt: iso(p.servicesCheckedAt),
+      }));
 
     return {
       servers,
@@ -62,6 +121,22 @@ export class QueryService {
       page,
       limit,
     };
+  }
+
+  private async resolveProviderResults(
+    profileIds: string[],
+    providerId: string,
+    freshSince: Date,
+  ): Promise<Map<string, ProfileProviderResult>> {
+    const result = new Map<string, ProfileProviderResult>();
+    if (!profileIds.length) return result;
+    const rows = await this.profileProviderResultRepository.find({
+      where: { providerId, profileId: In(profileIds), checkedAt: MoreThanOrEqual(freshSince) },
+    });
+    for (const row of rows) {
+      if (!result.has(row.profileId)) result.set(row.profileId, row);
+    }
+    return result;
   }
 
   async getAnycastList() {
