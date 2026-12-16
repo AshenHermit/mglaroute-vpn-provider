@@ -1,5 +1,7 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { validate } from 'class-validator';
 import { ParserService } from '../scanner/parser.service';
+import { CreateProviderDto } from './dto/create-provider.dto';
 import { ProvidersService } from './providers.service';
 
 function harness() {
@@ -76,6 +78,16 @@ describe('ProvidersService', () => {
     expect(created).toMatchObject({ asn: 'AS8359', slug: 'as8359' });
   });
 
+  it('accepts create DTO without slug', async () => {
+    const dto = Object.assign(new CreateProviderDto(), {
+      name: 'MTS',
+      asn: '8359',
+      isp: 'MTS',
+    });
+
+    await expect(validate(dto)).resolves.toHaveLength(0);
+  });
+
   it('rejects invalid ASN', async () => {
     const { service } = harness();
 
@@ -92,6 +104,14 @@ describe('ProvidersService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('rejects ASN-derived slug collision on update', async () => {
+    const { service } = harness();
+
+    await expect(
+      service.update('provider-disabled', { asn: '8359' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('rejects socks4 endpoints', async () => {
     const { service } = harness();
 
@@ -100,6 +120,30 @@ describe('ProvidersService', () => {
         protocol: 'socks4',
         host: '1.2.3.4',
         port: 1080,
+      } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects plain endpoint with invalid host', async () => {
+    const { service } = harness();
+
+    await expect(
+      service.createEndpoint('provider-1', {
+        protocol: 'socks5',
+        host: 'not a host',
+        port: 1080,
+      } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects plain endpoint with out-of-range port at service level', async () => {
+    const { service } = harness();
+
+    await expect(
+      service.createEndpoint('provider-1', {
+        protocol: 'http',
+        host: 'example.com',
+        port: 70000,
       } as any),
     ).rejects.toBeInstanceOf(BadRequestException);
   });

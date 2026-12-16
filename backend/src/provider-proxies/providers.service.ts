@@ -17,6 +17,8 @@ import { UpdateProviderEndpointDto } from './dto/update-provider-endpoint.dto';
 const V2RAY_PROTOCOLS: ProviderEndpointProtocol[] = ['vless', 'vmess', 'trojan', 'ss'];
 const PLAIN_PROTOCOLS: ProviderEndpointProtocol[] = ['socks5', 'http', 'https'];
 const SUPPORTED_PROTOCOLS: ProviderEndpointProtocol[] = [...PLAIN_PROTOCOLS, ...V2RAY_PROTOCOLS];
+const HOST_PATTERN =
+  /^(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3}|localhost)$/;
 
 @Injectable()
 export class ProvidersService {
@@ -65,20 +67,24 @@ export class ProvidersService {
 
   async update(id: string, dto: UpdateProviderDto): Promise<ProviderProxy> {
     const provider = await this.findOne(id);
+    let nextAsn = provider.asn;
+    let nextSlug = provider.slug;
     if (dto.asn !== undefined) {
-      provider.asn = this.normalizeAsn(dto.asn);
+      nextAsn = this.normalizeAsn(dto.asn);
       if (dto.slug === undefined) {
-        provider.slug = `as${provider.asn.slice(2)}`;
+        nextSlug = `as${nextAsn.slice(2)}`;
       }
     }
     if (dto.slug !== undefined) {
-      const existing = await this.providersRepository.findOne({ where: { slug: dto.slug } });
-      if (existing && existing.id !== id) {
-        throw new ConflictException(`Provider slug ${dto.slug} already exists`);
-      }
-      provider.slug = dto.slug;
+      nextSlug = dto.slug;
     }
-    Object.assign(provider, dto, { asn: provider.asn, slug: provider.slug });
+    if (nextSlug !== provider.slug) {
+      const existing = await this.providersRepository.findOne({ where: { slug: nextSlug } });
+      if (existing && existing.id !== id) {
+        throw new ConflictException(`Provider slug ${nextSlug} already exists`);
+      }
+    }
+    Object.assign(provider, dto, { asn: nextAsn, slug: nextSlug });
     return this.providersRepository.save(provider);
   }
 
@@ -171,6 +177,12 @@ export class ProvidersService {
     }
     if (!dto.host || !dto.port) {
       throw new BadRequestException('host and port are required for plain endpoints');
+    }
+    if (!HOST_PATTERN.test(dto.host)) {
+      throw new BadRequestException(`Invalid endpoint host: ${dto.host}`);
+    }
+    if (!Number.isInteger(dto.port) || dto.port < 1 || dto.port > 65535) {
+      throw new BadRequestException(`Invalid endpoint port: ${dto.port}`);
     }
     return { protocol, host: dto.host, port: dto.port, configUri: null };
   }
