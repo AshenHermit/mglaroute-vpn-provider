@@ -2,6 +2,11 @@ import { Profile, Protocol } from '../profiles/profile.entity';
 
 type Outbound = Record<string, any>;
 
+export interface ChainProviderOutbound {
+  tag: 'provider-out';
+  outbound: Outbound;
+}
+
 function streamSettings(profile: Profile): Record<string, any> {
   const raw = profile.rawConfig || {};
   const requested = [profile.tls, profile.security, raw.security]
@@ -104,7 +109,35 @@ export function buildXrayOutbound(profile: Profile): Outbound | null {
   return null;
 }
 
-export function buildDelayConfig(profile: Profile, port: number): Record<string, any> {
+export function buildDelayConfig(
+  profile: Profile,
+  port: number,
+  provider?: ChainProviderOutbound,
+): Record<string, any> {
+  const target = buildXrayOutbound(profile);
+  if (provider) {
+    const chainedTarget: Outbound = { ...target, tag: 'target' };
+    chainedTarget.streamSettings = {
+      ...(chainedTarget.streamSettings || {}),
+      sockopt: { dialerProxy: 'provider-out' },
+    };
+    return {
+      log: { loglevel: 'warning' },
+      inbounds: [{
+        tag: 'delay-in',
+        port,
+        listen: '127.0.0.1',
+        protocol: 'mixed',
+        settings: { auth: 'noauth' },
+      }],
+      outbounds: [
+        chainedTarget,
+        provider.outbound,
+        { protocol: 'freedom', tag: 'direct' },
+      ],
+    };
+  }
+
   return {
     log: { loglevel: 'warning' },
     inbounds: [{
@@ -115,7 +148,7 @@ export function buildDelayConfig(profile: Profile, port: number): Record<string,
       settings: { auth: 'noauth' },
     }],
     outbounds: [
-      buildXrayOutbound(profile),
+      target,
       { protocol: 'freedom', tag: 'direct' },
     ],
   };

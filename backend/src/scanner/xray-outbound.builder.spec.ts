@@ -141,4 +141,51 @@ describe('buildDelayConfig', () => {
     expect(config.outbounds[0]).toEqual(outbound);
     expect(config.outbounds[1]).toMatchObject({ protocol: 'freedom', tag: 'direct' });
   });
+
+  it('keeps direct delay config unchanged', () => {
+    const profile = makeProfile();
+    const config = buildDelayConfig(profile, 10801);
+
+    expect(config.outbounds).toHaveLength(2);
+    expect(config.outbounds[0]).not.toHaveProperty('streamSettings.sockopt');
+    expect(config.outbounds[1]).toMatchObject({ protocol: 'freedom', tag: 'direct' });
+  });
+
+  it('adds dialerProxy to a ws chain without losing wsSettings', () => {
+    const profile = makeProfile({ network: 'ws', tls: 'tls', host: 'cdn.example.com', path: '/ws' });
+    const config = buildDelayConfig(profile, 10801, {
+      tag: 'provider-out',
+      outbound: { protocol: 'socks', tag: 'provider-out', settings: {} },
+    });
+
+    expect(config.outbounds[0].tag).toBe('target');
+    expect(config.outbounds[0].streamSettings.wsSettings).toEqual({
+      path: '/ws',
+      headers: { Host: 'cdn.example.com' },
+    });
+    expect(config.outbounds[0].streamSettings.sockopt.dialerProxy).toBe('provider-out');
+  });
+
+  it('creates streamSettings for an ss target in a chain', () => {
+    const profile = makeProfile({ protocol: Protocol.SHADOWSOCKS, password: 'pass' });
+    const config = buildDelayConfig(profile, 10801, {
+      tag: 'provider-out',
+      outbound: { protocol: 'socks', tag: 'provider-out', settings: {} },
+    });
+
+    expect(config.outbounds[0].streamSettings.sockopt.dialerProxy).toBe('provider-out');
+  });
+
+  it('places provider outbound second and direct outbound third', () => {
+    const profile = makeProfile();
+    const providerOutbound = { protocol: 'socks', tag: 'provider-out', settings: {} };
+    const config = buildDelayConfig(profile, 10801, {
+      tag: 'provider-out',
+      outbound: providerOutbound,
+    });
+
+    expect(config.outbounds).toHaveLength(3);
+    expect(config.outbounds[1]).toBe(providerOutbound);
+    expect(config.outbounds[2]).toMatchObject({ protocol: 'freedom', tag: 'direct' });
+  });
 });

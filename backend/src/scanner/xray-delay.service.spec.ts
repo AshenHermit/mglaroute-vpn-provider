@@ -4,6 +4,8 @@ import * as net from 'node:net';
 import * as fs from 'node:fs';
 import axios from 'axios';
 import { Profile, Protocol } from '../profiles/profile.entity';
+import { ProviderProxyEndpoint } from '../provider-proxies/provider-endpoint.entity';
+import * as providerBuilder from '../provider-proxies/provider-outbound.builder';
 import { XrayDelayService, XraySessionError } from './xray-delay.service';
 
 function makeProfile(overrides: Partial<Profile> = {}): Profile {
@@ -187,6 +189,43 @@ describe('XrayDelayService', () => {
 
     expect(result).toBeNull();
     expect(kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('withProxy writes a chained config when a provider endpoint is supplied', async () => {
+    const writeSpy = jest.spyOn(fs, 'writeFileSync');
+    const providerEndpoint = {
+      id: 'e1',
+      providerId: 'provider-1',
+      protocol: 'socks5',
+      host: 'provider.example.com',
+      port: 1080,
+      configUri: null,
+    } as ProviderProxyEndpoint;
+
+    const result = await service.withProxy(makeProfile(), 5000, async () => 'chained', providerEndpoint);
+
+    expect(result).toBe('chained');
+    const written = JSON.parse(String(writeSpy.mock.calls[0][1]));
+    expect(written.outbounds[0].streamSettings.sockopt.dialerProxy).toBe('provider-out');
+    expect(written.outbounds[1].tag).toBe('provider-out');
+    expect(spawnSpy).toHaveBeenCalled();
+  });
+
+  it('withProxy does not spawn when the provider endpoint cannot build an outbound', async () => {
+    jest.spyOn(providerBuilder, 'buildProviderOutbound').mockReturnValue(null);
+    const providerEndpoint = {
+      id: 'e1',
+      providerId: 'provider-1',
+      protocol: 'vless',
+      host: 'provider.example.com',
+      port: 443,
+      configUri: null,
+    } as ProviderProxyEndpoint;
+
+    await expect(service.withProxy(makeProfile(), 5000, async () => 'unreachable', providerEndpoint))
+      .resolves.toBeNull();
+
+    expect(spawnSpy).not.toHaveBeenCalled();
   });
 
   it('probeDelay uses the supplied proxy and returns the smallest positive sample', async () => {

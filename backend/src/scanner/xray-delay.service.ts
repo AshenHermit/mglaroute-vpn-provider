@@ -6,6 +6,8 @@ import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { Profile } from '../profiles/profile.entity';
+import { ProviderProxyEndpoint } from '../provider-proxies/provider-endpoint.entity';
+import { buildProviderOutbound } from '../provider-proxies/provider-outbound.builder';
 import { buildDelayConfig, buildXrayOutbound } from './xray-outbound.builder';
 
 const PING_URL = process.env.XRAY_PING_URL || 'https://www.google.com/generate_204';
@@ -33,20 +35,37 @@ export class XrayDelayService {
     return Boolean(this.binaryPath());
   }
 
-  async measureDelay(profile: Profile, timeoutMs: number): Promise<number | null> {
-    return this.withProxy(profile, timeoutMs, (proxy) => this.probeDelay(proxy, timeoutMs));
+  async measureDelay(
+    profile: Profile,
+    timeoutMs: number,
+    providerEndpoint?: ProviderProxyEndpoint | null,
+  ): Promise<number | null> {
+    return this.withProxy(
+      profile,
+      timeoutMs,
+      (proxy) => this.probeDelay(proxy, timeoutMs),
+      providerEndpoint,
+    );
   }
 
   async withProxy<T>(
     profile: Profile,
     timeoutMs: number,
     callback: (proxy: DelayProxy) => Promise<T>,
+    providerEndpoint?: ProviderProxyEndpoint | null,
   ): Promise<T | null> {
     let configDir: string | null = null;
     let child: childProcess.ChildProcess | null = null;
 
     try {
       if (!buildXrayOutbound(profile)) return null;
+
+      let provider: { tag: 'provider-out'; outbound: Record<string, any> } | undefined;
+      if (providerEndpoint) {
+        const outbound = buildProviderOutbound(providerEndpoint);
+        if (!outbound) return null;
+        provider = { tag: 'provider-out', outbound };
+      }
       const binary = this.binaryPath();
       if (!binary) {
         this.logger.warn('xray binary not found; run `pnpm xray:download`');
@@ -57,7 +76,7 @@ export class XrayDelayService {
       for (let attempt = 0; attempt < 2; attempt++) {
         configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xray-delay-'));
         const configPath = path.join(configDir, 'config.json');
-        fs.writeFileSync(configPath, JSON.stringify(buildDelayConfig(profile, port)));
+        fs.writeFileSync(configPath, JSON.stringify(buildDelayConfig(profile, port, provider)));
 
         child = childProcess.spawn(binary, ['run', '-c', configPath], {
           stdio: ['ignore', 'pipe', 'pipe'],
