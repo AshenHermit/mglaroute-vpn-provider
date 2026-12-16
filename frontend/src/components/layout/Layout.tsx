@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Database,
   Globe,
+  Network,
   Server,
   Settings,
   Activity,
@@ -29,6 +30,7 @@ const navigation = [
   { name: 'Servers', href: '/servers', icon: Server },
   { name: 'Scanner Settings', href: '/settings', icon: Settings },
   { name: 'AnyCast', href: '/anycast', icon: Activity },
+  { name: 'Providers', href: '/providers', icon: Network },
 ];
 
 export function Layout() {

@@ -10,6 +10,7 @@ import { OnlineServicesPage } from './pages/OnlineServicesPage';
 import { ServersPage } from './pages/ServersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AnycastPage } from './pages/AnycastPage';
+import { ProvidersPage } from './pages/ProvidersPage';
 
 function App() {
   return (
@@ -25,6 +26,7 @@ function App() {
             <Route path="servers" element={<ServersPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="anycast" element={<AnycastPage />} />
+            <Route path="providers" element={<ProvidersPage />} />
           </Route>
         </Routes>
       </ErrorBoundary>
