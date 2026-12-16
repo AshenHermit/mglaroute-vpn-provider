@@ -1,0 +1,177 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { ParserService } from '../scanner/parser.service';
+import { ProviderProxyEndpoint, ProviderEndpointProtocol } from './provider-endpoint.entity';
+import { ProviderProxy } from './provider.entity';
+import { CreateProviderDto } from './dto/create-provider.dto';
+import { UpdateProviderDto } from './dto/update-provider.dto';
+import { CreateProviderEndpointDto } from './dto/create-provider-endpoint.dto';
+import { UpdateProviderEndpointDto } from './dto/update-provider-endpoint.dto';
+
+const V2RAY_PROTOCOLS: ProviderEndpointProtocol[] = ['vless', 'vmess', 'trojan', 'ss'];
+const PLAIN_PROTOCOLS: ProviderEndpointProtocol[] = ['socks5', 'http', 'https'];
+const SUPPORTED_PROTOCOLS: ProviderEndpointProtocol[] = [...PLAIN_PROTOCOLS, ...V2RAY_PROTOCOLS];
+
+@Injectable()
+export class ProvidersService {
+  constructor(
+    @InjectRepository(ProviderProxy)
+    private providersRepository: Repository<ProviderProxy>,
+    @InjectRepository(ProviderProxyEndpoint)
+    private endpointsRepository: Repository<ProviderProxyEndpoint>,
+    private parserService: ParserService,
+  ) {}
+
+  async list(enabledOnly = false): Promise<ProviderProxy[]> {
+    return enabledOnly
+      ? this.providersRepository.find({ where: { enabled: true } })
+      : this.providersRepository.find();
+  }
+
+  async findOne(id: string): Promise<ProviderProxy> {
+    const provider = await this.providersRepository.findOne({ where: { id } });
+    if (!provider) throw new NotFoundException(`Provider ${id} not found`);
+    return provider;
+  }
+
+  async resolve(idOrSlug: string): Promise<ProviderProxy | null> {
+    let provider = await this.providersRepository.findOne({ where: { id: idOrSlug } });
+    if (!provider) {
+      provider = await this.providersRepository.findOne({ where: { slug: idOrSlug } });
+    }
+    return provider?.enabled ? provider : null;
+  }
+
+  async create(dto: CreateProviderDto): Promise<ProviderProxy> {
+    const asn = this.normalizeAsn(dto.asn);
+    const slug = dto.slug || `as${asn.slice(2)}`;
+    const existing = await this.providersRepository.findOne({ where: { slug } });
+    if (existing) throw new ConflictException(`Provider slug ${slug} already exists`);
+
+    const provider = this.providersRepository.create({
+      ...dto,
+      asn,
+      slug,
+      enabled: dto.enabled ?? true,
+    });
+    return this.providersRepository.save(provider);
+  }
+
+  async update(id: string, dto: UpdateProviderDto): Promise<ProviderProxy> {
+    const provider = await this.findOne(id);
+    if (dto.asn !== undefined) {
+      provider.asn = this.normalizeAsn(dto.asn);
+      if (dto.slug === undefined) {
+        provider.slug = `as${provider.asn.slice(2)}`;
+      }
+    }
+    if (dto.slug !== undefined) {
+      const existing = await this.providersRepository.findOne({ where: { slug: dto.slug } });
+      if (existing && existing.id !== id) {
+        throw new ConflictException(`Provider slug ${dto.slug} already exists`);
+      }
+      provider.slug = dto.slug;
+    }
+    Object.assign(provider, dto, { asn: provider.asn, slug: provider.slug });
+    return this.providersRepository.save(provider);
+  }
+
+  async remove(id: string): Promise<void> {
+    const provider = await this.findOne(id);
+    await this.providersRepository.remove(provider);
+  }
+
+  async listEndpoints(providerId: string): Promise<ProviderProxyEndpoint[]> {
+    await this.findOne(providerId);
+    return this.endpointsRepository.find({ where: { providerId } });
+  }
+
+  async findEndpoint(providerId: string, endpointId: string): Promise<ProviderProxyEndpoint> {
+    const endpoint = await this.endpointsRepository.findOne({
+      where: { id: endpointId, providerId },
+    });
+    if (!endpoint) throw new NotFoundException(`Endpoint ${endpointId} not found`);
+    return endpoint;
+  }
+
+  async createEndpoint(
+    providerId: string,
+    dto: CreateProviderEndpointDto,
+  ): Promise<ProviderProxyEndpoint> {
+    await this.findOne(providerId);
+    const normalized = this.normalizeEndpoint(dto);
+    const endpoint = this.endpointsRepository.create({
+      providerId,
+      ...normalized,
+      configUri: normalized.configUri ?? null,
+      priority: dto.priority ?? 0,
+      enabled: dto.enabled ?? true,
+    });
+    return this.endpointsRepository.save(endpoint);
+  }
+
+  async updateEndpoint(
+    providerId: string,
+    endpointId: string,
+    dto: UpdateProviderEndpointDto,
+  ): Promise<ProviderProxyEndpoint | null> {
+    const endpoint = await this.findEndpoint(providerId, endpointId);
+    if ((dto.protocol as string) === 'socks4') {
+      throw new BadRequestException('Unsupported endpoint protocol: socks4');
+    }
+    const merged = {
+      protocol: dto.protocol ?? endpoint.protocol,
+      host: dto.host ?? endpoint.host,
+      port: dto.port ?? endpoint.port,
+      configUri: dto.configUri === undefined ? endpoint.configUri : dto.configUri,
+    };
+    const normalized = this.normalizeEndpoint(merged as CreateProviderEndpointDto);
+    Object.assign(endpoint, dto, normalized);
+    return this.endpointsRepository.save(endpoint);
+  }
+
+  async removeEndpoint(providerId: string, endpointId: string): Promise<void> {
+    const endpoint = await this.findEndpoint(providerId, endpointId);
+    await this.endpointsRepository.remove(endpoint);
+  }
+
+  private normalizeAsn(raw: string): string {
+    const match = /^(?:AS)?(\d+)$/i.exec((raw || '').trim());
+    if (!match) throw new BadRequestException(`Invalid ASN: ${raw}`);
+    return `AS${match[1]}`;
+  }
+
+  private normalizeEndpoint(
+    dto: CreateProviderEndpointDto,
+  ): Pick<ProviderProxyEndpoint, 'protocol' | 'host' | 'port' | 'configUri'> {
+    const protocol = dto.protocol;
+    if (!SUPPORTED_PROTOCOLS.includes(protocol)) {
+      throw new BadRequestException(`Unsupported endpoint protocol: ${protocol}`);
+    }
+
+    if (V2RAY_PROTOCOLS.includes(protocol)) {
+      if (!dto.configUri) {
+        throw new BadRequestException(`${protocol} endpoints require configUri`);
+      }
+      const parsed = this.parserService.parseEndpointUri(dto.configUri);
+      if (!parsed || !parsed.address || !parsed.port) {
+        throw new BadRequestException(`Invalid ${protocol} configUri`);
+      }
+      return { protocol, host: parsed.address, port: parsed.port, configUri: dto.configUri };
+    }
+
+    if (dto.configUri) {
+      throw new BadRequestException('configUri is only allowed for v2ray endpoints');
+    }
+    if (!dto.host || !dto.port) {
+      throw new BadRequestException('host and port are required for plain endpoints');
+    }
+    return { protocol, host: dto.host, port: dto.port, configUri: null };
+  }
+}

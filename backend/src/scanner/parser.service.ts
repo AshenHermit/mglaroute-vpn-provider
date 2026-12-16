@@ -41,6 +41,10 @@ export class ParserService {
     return { profiles, skipped };
   }
 
+  parseEndpointUri(uri: string): ParsedProfile | null {
+    return this.parseLine(uri);
+  }
+
   private parseLine(line: string): ParsedProfile | null {
     if (line.startsWith('vmess://')) return this.parseVmess(line);
     if (line.startsWith('vless://')) return this.parseVless(line);
