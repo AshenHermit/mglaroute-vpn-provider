@@ -46,12 +46,17 @@ function harness() {
     save: jest.fn(async (value: any) => value),
     remove: jest.fn(async (value: any) => value),
   };
+  const geoNodeSyncService = {
+    syncAll: jest.fn().mockResolvedValue({ providers: 0, endpoints: 0, skippedSocks4: 0 }),
+    syncProvider: jest.fn().mockResolvedValue({ endpoints: 0, skippedSocks4: 0 }),
+  };
   const service = new ProvidersService(
     providerRepo as any,
     endpointRepo as any,
     new ParserService(),
+    geoNodeSyncService as any,
   );
-  return { service, providerRepo, endpointRepo };
+  return { service, providerRepo, endpointRepo, geoNodeSyncService };
 }
 
 describe('ProvidersService', () => {

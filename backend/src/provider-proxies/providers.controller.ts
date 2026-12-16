@@ -38,10 +38,22 @@ export class ProvidersController {
     return this.providersService.create(dto);
   }
 
+  @Post('sync')
+  @ApiOperation({ summary: 'Sync all GeoNode providers' })
+  syncAll(): Promise<unknown> {
+    return this.providersService.syncAll();
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get provider by id' })
   findOne(@Param('id') id: string): Promise<unknown> {
     return this.providersService.findOne(id);
+  }
+
+  @Post(':id/refresh')
+  @ApiOperation({ summary: 'Refresh one provider from GeoNode' })
+  syncProvider(@Param('id') id: string): Promise<unknown> {
+    return this.providersService.syncProvider(id);
   }
 
   @Put(':id')

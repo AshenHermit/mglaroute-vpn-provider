@@ -13,6 +13,11 @@ import { CreateProviderDto } from './dto/create-provider.dto';
 import { UpdateProviderDto } from './dto/update-provider.dto';
 import { CreateProviderEndpointDto } from './dto/create-provider-endpoint.dto';
 import { UpdateProviderEndpointDto } from './dto/update-provider-endpoint.dto';
+import {
+  GeoNodeSyncService,
+  GeoNodeSyncProviderResult,
+  GeoNodeSyncResult,
+} from './geonode-sync.service';
 
 const V2RAY_PROTOCOLS: ProviderEndpointProtocol[] = ['vless', 'vmess', 'trojan', 'ss'];
 const PLAIN_PROTOCOLS: ProviderEndpointProtocol[] = ['socks5', 'http', 'https'];
@@ -28,6 +33,7 @@ export class ProvidersService {
     @InjectRepository(ProviderProxyEndpoint)
     private endpointsRepository: Repository<ProviderProxyEndpoint>,
     private parserService: ParserService,
+    private geoNodeSyncService: GeoNodeSyncService,
   ) {}
 
   async list(enabledOnly = false): Promise<ProviderProxy[]> {
@@ -48,6 +54,16 @@ export class ProvidersService {
       provider = await this.providersRepository.findOne({ where: { slug: idOrSlug } });
     }
     return provider?.enabled ? provider : null;
+  }
+
+  async syncAll(): Promise<GeoNodeSyncResult> {
+    return this.geoNodeSyncService.syncAll();
+  }
+
+  async syncProvider(idOrSlug: string): Promise<GeoNodeSyncProviderResult> {
+    const provider = await this.resolve(idOrSlug);
+    if (!provider) throw new NotFoundException(`Provider ${idOrSlug} not found`);
+    return this.geoNodeSyncService.syncProvider(provider);
   }
 
   async create(dto: CreateProviderDto): Promise<ProviderProxy> {
