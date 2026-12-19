@@ -76,4 +76,18 @@ export class UpdateSettingsDto {
   @IsInt()
   @Min(60)
   providerResultExpirationSeconds?: number;
+
+  @ApiPropertyOptional({ default: 1800 })
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(86400)
+  scanTimeoutSeconds?: number;
+
+  @ApiPropertyOptional({ default: 500 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  maxProfilesPerScan?: number;
 }

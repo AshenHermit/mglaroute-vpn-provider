@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import axios from 'axios';
 import { DelayProxy, XraySessionError } from './xray-delay.service';
 import { ResolvedServiceUrl } from './service-urls';
+import { isAbortError, throwIfAborted } from './scan-abort';
 
 const SESSION_ERROR_PATTERN = /ECONNRESET|ECONNREFUSED|ERR_PROXY|socket hang up|network/i;
 
@@ -28,6 +29,7 @@ export class ServiceCheckService {
     urls: ResolvedServiceUrl[],
     proxy: DelayProxy,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<ServiceCheckOutcome> {
     const started = Date.now();
     const finish = (o: Omit<ServiceCheckOutcome, 'latencyMs'>): ServiceCheckOutcome =>
@@ -37,7 +39,8 @@ export class ServiceCheckService {
       return finish({ reachable: false, failureCode: 'empty_urls', message: 'Service has no test URLs' });
     }
 
-    const outcomes = await Promise.all(urls.map((u) => this.checkUrl(u, proxy, timeoutMs).catch((e) => {
+    const outcomes = await Promise.all(urls.map((u) => this.checkUrl(u, proxy, timeoutMs, signal).catch((e) => {
+      if (isAbortError(e)) throw e;
       if (isSessionError(e)) throw new XraySessionError((e as Error)?.message ?? String(e));
       throw e;
     })));
@@ -53,12 +56,19 @@ export class ServiceCheckService {
     target: ResolvedServiceUrl,
     proxy: DelayProxy,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<UrlOutcome> {
     const startedAt = Date.now();
     const controller = new AbortController();
     let intentionalAbort = false;
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, Math.max(1, timeoutMs));
+    const onAbort = () => {
+      intentionalAbort = true;
+      controller.abort();
+    };
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
 
     const fail = (failureCode: string, message: string): UrlOutcome => ({ ok: false, failureCode, message });
 
@@ -104,6 +114,7 @@ export class ServiceCheckService {
       }
       return { ok: true };
     } catch (error) {
+      if (signal?.aborted) throwIfAborted(signal);
       if (intentionalAbort) return { ok: true };
       if (timedOut || (error as any)?.code === 'ECONNABORTED' || (error as any)?.name === 'CanceledError') {
         // axios timeout error while waiting for headers/stream
@@ -113,6 +124,7 @@ export class ServiceCheckService {
       return fail('request_failed', 'Request failed');
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 }

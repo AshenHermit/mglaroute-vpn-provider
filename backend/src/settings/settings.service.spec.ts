@@ -17,6 +17,8 @@ describe('SettingsService', () => {
       expect.objectContaining({
         geonodeSyncIntervalSeconds: 3600,
         providerResultExpirationSeconds: 900,
+        scanTimeoutSeconds: 1800,
+        maxProfilesPerScan: 500,
       }),
     );
   });

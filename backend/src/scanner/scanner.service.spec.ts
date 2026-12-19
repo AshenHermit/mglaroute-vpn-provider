@@ -127,7 +127,11 @@ function harness(parsed: any[] = [fixture()], anycastOverride?: any): Harness {
       timeoutMs: 1000,
       intervalSeconds: 300,
       serviceCheckExpirationSeconds: 3600,
+      scanTimeoutSeconds: 1800,
+      maxProfilesPerScan: 500,
+      profileScanCursor: '',
     }),
+    updateSettings: jest.fn().mockResolvedValue(undefined),
   };
   const okUrlSet = { current: new Set<string>() };
   const providerScan = { scanAll: jest.fn().mockResolvedValue([]) };
@@ -390,7 +394,7 @@ describe('ScannerService', () => {
     await h.service.runScan();
 
     expect(h.xrayDelay.withProxy).not.toHaveBeenCalled();
-    expect(h.latency.measureLatency).toHaveBeenCalledWith('example.com', 443, 1000);
+    expect(h.latency.measureLatency).toHaveBeenCalledWith('example.com', 443, 1000, expect.any(AbortSignal));
   });
 
   it('does not refresh a subscription whose autoUpdateIntervalMinutes is 0', async () => {
@@ -454,7 +458,7 @@ describe('ScannerService', () => {
     await h.service.runScan();
 
     expect(h.serviceCheck.checkServiceProfile).toHaveBeenCalledWith(
-      [expect.objectContaining({ url: 'https://a.test/' })], PROXY, 1000);
+      [expect.objectContaining({ url: 'https://a.test/' })], PROXY, 1000, expect.any(AbortSignal));
   });
 
   it('re-checks when a service URL changed', async () => {
@@ -469,7 +473,7 @@ describe('ScannerService', () => {
     await h.service.runScan();
 
     expect(h.serviceCheck.checkServiceProfile).toHaveBeenCalledWith(
-      [expect.objectContaining({ url: 'https://new.test/' })], PROXY, 1000);
+      [expect.objectContaining({ url: 'https://new.test/' })], PROXY, 1000, expect.any(AbortSignal));
   });
 
   it('stores only fully reachable IDs, maps shared URLs to all services and skips empty services', async () => {
@@ -566,6 +570,117 @@ describe('ScannerService', () => {
     expect(h.serviceResultRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       profileId: 'p-1', serviceProfileId: 'svc-1', reachable: false, failureCode: 'http_status',
     }));
+  });
+
+  it('exposes lifecycle status fields after a completed scan', async () => {
+    const h = harness();
+
+    await h.service.runScan();
+
+    const status = h.service.getStatus();
+    expect(status).toMatchObject({
+      running: false,
+      stopping: false,
+      startedAt: null,
+      lastScanResult: expect.objectContaining({ status: 'completed' }),
+      progress: expect.objectContaining({ phase: 'finishing', profilesScanned: 1 }),
+    });
+    expect(status.lastHeartbeatAt).toBeInstanceOf(Date);
+    expect(status.lastScanAt).toBeInstanceOf(Date);
+    expect(status.nextScanAt).toBeInstanceOf(Date);
+  });
+
+  it('rejects a second runScan while a scan is active', async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    h.xrayDelay.withProxy.mockImplementation(async (_p: any, _t: number, callback: any) => {
+      await gate;
+      return callback(PROXY);
+    });
+
+    const run = h.service.runScan();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+
+    await expect(h.service.runScan()).resolves.toEqual({ started: false, reason: 'already-running' });
+    release();
+    await run;
+  });
+
+  it('stopScan aborts an in-flight scan and records stopped status', async () => {
+    const h = harness();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    h.xrayDelay.withProxy.mockImplementation(async (_p: any, _t: number, callback: any) => {
+      await gate;
+      return callback(PROXY);
+    });
+
+    const run = h.service.runScan();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(h.service.getStatus().running).toBe(true);
+    expect(h.service.stopScan()).toEqual({ stopping: true });
+    release();
+    await run;
+
+    expect(h.service.getStatus().lastScanResult.status).toBe('stopped');
+    expect(h.service.getStatus().running).toBe(false);
+    expect(h.service.getStatus().stopping).toBe(false);
+  });
+
+  it('records timeout status when scanTimeoutSeconds elapses', async () => {
+    jest.useFakeTimers();
+    try {
+      const h = harness();
+      h.settingsService.getSettings.mockResolvedValue({
+        concurrency: 2,
+        timeoutMs: 1000,
+        intervalSeconds: 300,
+        serviceCheckExpirationSeconds: 3600,
+        scanTimeoutSeconds: 60,
+        maxProfilesPerScan: 500,
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      h.xrayDelay.withProxy.mockImplementation(async (_p: any, _t: number, callback: any) => {
+        await gate;
+        return callback(PROXY);
+      });
+
+      const run = h.service.runScan();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      jest.advanceTimersByTime(60_000);
+      release();
+      await run;
+
+      expect(h.service.getStatus().lastScanResult.status).toBe('timeout');
+      expect(h.service.getStatus().nextScanAt).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('scans only maxProfilesPerScan profiles per run and advances the cursor', async () => {
+    const h = harness([
+      fixture({ id: 'p-1', serverId: 'server-1' }),
+      fixture({ id: 'p-2', serverId: 'server-2' }),
+      fixture({ id: 'p-3', serverId: 'server-3' }),
+    ]);
+    h.settingsService.getSettings.mockResolvedValue({
+      concurrency: 2,
+      timeoutMs: 1000,
+      intervalSeconds: 300,
+      serviceCheckExpirationSeconds: 3600,
+      scanTimeoutSeconds: 1800,
+      maxProfilesPerScan: 2,
+      profileScanCursor: '',
+    });
+
+    await h.service.runScan();
+
+    expect(h.xrayDelay.withProxy).toHaveBeenCalledTimes(2);
+    expect(h.settingsService.updateSettings).toHaveBeenCalledWith({ profileScanCursor: 'p-3' });
+    expect(h.service.getStatus().progress.profilesTotal).toBe(2);
   });
 });
 

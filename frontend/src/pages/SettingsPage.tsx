@@ -6,7 +6,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { Switch } from '../components/ui/switch';
-import { Loader2, RefreshCw, Play, Save } from 'lucide-react';
+import { Loader2, RefreshCw, Play, Save, Square } from 'lucide-react';
 import { Alert, AlertDescription } from '../components/ui/alert';
 
 interface ScannerSettings {
@@ -21,20 +21,38 @@ interface ScannerSettings {
   serviceProbeDeepEnabled: boolean;
   serviceProbeBodyBytes: number;
   serviceSuccessStatusCodes: string;
+  scanTimeoutSeconds: number;
+  maxProfilesPerScan: number;
   enabled: boolean;
   updatedAt: string;
 }
 
 interface ScanResult {
+  status?: 'completed' | 'stopped' | 'timeout' | 'failed';
   profilesScanned: number;
   succeeded: number;
   failed: number;
+  providerPairsScanned?: number;
+  providerPairsSkipped?: number;
+  error?: string;
 }
 
 interface ScannerStatus {
   running: boolean;
+  stopping: boolean;
+  startedAt: string | null;
+  lastHeartbeatAt: string | null;
   lastScanAt: string | null;
   nextScanAt: string | null;
+  progress: {
+    phase: 'idle' | 'subscriptions' | 'profiles' | 'providers' | 'finishing';
+    profilesScanned: number;
+    profilesTotal: number;
+    profilesSkipped: number;
+    providerPairsScanned: number;
+    providerPairsSkipped: number;
+    elapsedMs: number | null;
+  };
   lastScanResult: ScanResult | null;
 }
 
@@ -49,6 +67,8 @@ type SettingsForm = {
   serviceProbeDeepEnabled: boolean;
   serviceProbeBodyBytes: number;
   serviceSuccessStatusCodes: string;
+  scanTimeoutSeconds: number;
+  maxProfilesPerScan: number;
   enabled: boolean;
 };
 
@@ -72,6 +92,8 @@ export function SettingsPage() {
     serviceProbeDeepEnabled: true,
     serviceProbeBodyBytes: 32768,
     serviceSuccessStatusCodes: '',
+    scanTimeoutSeconds: 1800,
+    maxProfilesPerScan: 500,
     enabled: true,
   });
 
@@ -79,7 +101,7 @@ export function SettingsPage() {
     try {
       const data = await api.get<ScannerStatus>('/api/scanner/status');
       setStatus(data);
-      if (!data.running) setScanning(false);
+      if (!data.running && !data.stopping) setScanning(false);
     } catch {
       // Status polling is best-effort; keep the last known state.
     }
@@ -105,6 +127,8 @@ export function SettingsPage() {
         serviceProbeDeepEnabled: settingsData.serviceProbeDeepEnabled !== false,
         serviceProbeBodyBytes: Number(settingsData.serviceProbeBodyBytes) || 0,
         serviceSuccessStatusCodes: settingsData.serviceSuccessStatusCodes ?? '',
+        scanTimeoutSeconds: Number(settingsData.scanTimeoutSeconds) || 1800,
+        maxProfilesPerScan: Number(settingsData.maxProfilesPerScan) || 500,
         enabled: settingsData.enabled,
       });
       setError(null);
@@ -121,10 +145,10 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    if (!status?.running) return;
+    if (!status?.running && !status?.stopping) return;
     const timer = window.setInterval(() => { void fetchStatus(); }, 2000);
     return () => window.clearInterval(timer);
-  }, [status?.running, fetchStatus]);
+  }, [status?.running, status?.stopping, fetchStatus]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,13 +171,29 @@ export function SettingsPage() {
     setError(null);
     setScanning(true);
     try {
-      await api.post('/api/scanner/run');
-      setSuccess('Scan started');
+      const result = await api.post<{ started: boolean; reason: string | null }>('/api/scanner/run');
+      if (result.started) {
+        setSuccess('Scan started');
+      } else {
+        setSuccess(result.reason === 'stopping' ? 'Scan is stopping' : 'Scan already running');
+      }
       await fetchStatus();
     } catch (err: unknown) {
       const e = err as { message?: string };
       setError(e.message || 'Failed to start scan');
       setScanning(false);
+    }
+  };
+
+  const handleStopScan = async () => {
+    setError(null);
+    try {
+      await api.post('/api/scanner/stop');
+      setSuccess('Stop requested');
+      await fetchStatus();
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setError(e.message || 'Failed to stop scan');
     }
   };
 
@@ -224,6 +264,32 @@ export function SettingsPage() {
                   max="100"
                   value={formData.concurrency}
                   onChange={(e) => setFormData({ ...formData, concurrency: Number(e.target.value) })}
+                  disabled={saving}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="scanTimeoutSeconds">Scan Timeout (seconds)</Label>
+                <Input
+                  id="scanTimeoutSeconds"
+                  type="number"
+                  min="60"
+                  max="86400"
+                  value={formData.scanTimeoutSeconds}
+                  onChange={(e) => setFormData({ ...formData, scanTimeoutSeconds: Number(e.target.value) })}
+                  disabled={saving}
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="maxProfilesPerScan">Max Profiles Per Scan</Label>
+                <Input
+                  id="maxProfilesPerScan"
+                  type="number"
+                  min="1"
+                  max="10000"
+                  value={formData.maxProfilesPerScan}
+                  onChange={(e) => setFormData({ ...formData, maxProfilesPerScan: Number(e.target.value) })}
                   disabled={saving}
                 />
               </div>
@@ -344,10 +410,28 @@ export function SettingsPage() {
               <Label>Status</Label>
               <div className="flex items-center gap-3">
                 <span
-                  className={`flex h-3 w-3 rounded-full ${status?.running ? 'bg-green-500' : 'bg-gray-400'}`}
+                  className={`flex h-3 w-3 rounded-full ${
+                    status?.stopping ? 'bg-amber-500' : status?.running ? 'bg-green-500' : 'bg-gray-400'
+                  }`}
                 />
-                <span className="font-medium">{status?.running ? 'Running' : 'Idle'}</span>
+                <span className="font-medium">
+                  {status?.stopping ? 'Stopping' : status?.running ? 'Running' : 'Idle'}
+                </span>
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Started</Label>
+              <p className="text-muted-foreground font-mono text-sm">
+                {status?.startedAt ? formatDateTime(status.startedAt) : 'Not running'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Last heartbeat</Label>
+              <p className="text-muted-foreground font-mono text-sm">
+                {status?.lastHeartbeatAt ? formatDateTime(status.lastHeartbeatAt) : 'Never'}
+              </p>
             </div>
 
             <div className="space-y-2">
@@ -365,22 +449,52 @@ export function SettingsPage() {
             </div>
 
             <div className="space-y-2 border-t pt-4">
+              <Label>Progress</Label>
+              <div className="flex flex-wrap gap-4 text-sm">
+                <span>Phase: <strong>{status?.progress.phase ?? 'idle'}</strong></span>
+                <span>
+                  Profiles: <strong>{status?.progress.profilesScanned ?? 0}/{status?.progress.profilesTotal ?? 0}</strong>
+                </span>
+                <span>Skipped: <strong>{status?.progress.profilesSkipped ?? 0}</strong></span>
+                <span>Provider pairs: <strong>{status?.progress.providerPairsScanned ?? 0}</strong></span>
+                <span>Elapsed: <strong>{status?.progress.elapsedMs ?? 0} ms</strong></span>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t pt-4">
               <Label>Last Scan Result</Label>
               <div className="flex flex-wrap gap-4 text-sm">
+                <span>Status: <strong>{status?.lastScanResult?.status ?? 'completed'}</strong></span>
                 <span>Scanned: <strong>{status?.lastScanResult?.profilesScanned ?? 0}</strong></span>
                 <span>Succeeded: <strong>{status?.lastScanResult?.succeeded ?? 0}</strong></span>
                 <span>Failed: <strong>{status?.lastScanResult?.failed ?? 0}</strong></span>
               </div>
+              {status?.lastScanResult?.error && (
+                <p className="text-sm text-destructive">{status.lastScanResult.error}</p>
+              )}
             </div>
 
-            <div className="pt-4 border-t">
-              <Button onClick={handleRunScan} disabled={saving || scanning || status?.running}>
-                {(scanning || status?.running) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                <Play className="mr-2 h-4 w-4" />
-                Run Scan Now
-              </Button>
-              <p className="text-xs text-muted-foreground mt-2">
-                This will trigger an immediate scan of all enabled subscriptions and online services.
+            <div className="pt-4 border-t space-y-2">
+              <div className="flex gap-2">
+                <Button
+                  onClick={handleRunScan}
+                  disabled={saving || scanning || status?.running || status?.stopping}
+                >
+                  {(scanning || status?.running) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  <Play className="mr-2 h-4 w-4" />
+                  Run Scan Now
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={handleStopScan}
+                  disabled={!status?.running || status?.stopping}
+                >
+                  <Square className="mr-2 h-4 w-4" />
+                  Stop Scan
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                This triggers a scan of the current slice of enabled servers and online services.
               </p>
             </div>
           </CardContent>
@@ -405,6 +519,8 @@ export function SettingsPage() {
             <strong>serviceProbeDeepEnabled:</strong> Read response bodies for service checks by default.<br />
             <strong>serviceProbeBodyBytes:</strong> Default minimum response body bytes (0-1048576).<br />
             <strong>serviceSuccessStatusCodes:</strong> Default accepted status codes; empty = any 2xx.<br />
+            <strong>scanTimeoutSeconds:</strong> Hard timeout for the whole scan (60-86400).<br />
+            <strong>maxProfilesPerScan:</strong> Server slice checked per run; the cursor persists between runs (1-10000).<br />
             <strong>enabled:</strong> Enable/disable automatic scanning.
           </p>
         </CardContent>

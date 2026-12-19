@@ -153,8 +153,9 @@ All endpoints use the `/api` prefix. JSON responses are wrapped as `{ ok, code?,
 | `GET`                  | `/api/online-services/enabled`               | JWT    | Enabled services only                  |
 | `GET`, `PUT`, `DELETE` | `/api/online-services/:id`                   | JWT    | Service detail / update / delete       |
 | `GET`, `PUT`           | `/api/settings`                              | JWT    | Scanner settings singleton             |
-| `POST`                 | `/api/scanner/run`                           | JWT    | Trigger a scan (fire-and-forget)       |
-| `GET`                  | `/api/scanner/status`                        | JWT    | Last scan state and result             |
+| `POST`                 | `/api/scanner/run`                           | JWT    | Trigger a scan; returns `{started, reason}` |
+| `POST`                 | `/api/scanner/stop`                          | JWT    | Stop the in-flight scan                |
+| `GET`                  | `/api/scanner/status`                        | JWT    | Live status, progress, last result     |
 | `GET`                  | `/api/servers`                               | JWT    | Filtered, sorted, paginated servers    |
 | `GET`                  | `/api/servers/anycast`                       | JWT    | Anycast score list                     |
 | `GET`                  | `/api/servers/:id/anycast`                   | JWT    | Anycast detail for one profile         |
@@ -164,6 +165,10 @@ All endpoints use the `/api` prefix. JSON responses are wrapped as `{ ok, code?,
 | `PUT`, `DELETE`        | `/api/providers/:id/endpoints/:endpointId`  | JWT    | Update / delete provider endpoint       |
 | `POST`                 | `/api/providers/sync`                       | JWT    | Sync all GeoNode providers              |
 | `POST`                 | `/api/providers/:id/refresh`                | JWT    | Refresh one provider from GeoNode       |
+
+`GET /api/scanner/status` includes `running`, `stopping`, `startedAt`, `lastHeartbeatAt`, `progress` (phase, profile counts, skipped, provider pairs, elapsed ms), and `lastScanResult.status` (`completed`, `stopped`, `timeout`, `failed`).
+
+Settings `scanTimeoutSeconds` (60-86400) is a hard timeout for the whole scan. `maxProfilesPerScan` (1-10000) controls the per-run slice of present profiles; a persisted cursor rotates through the slice and wraps at the end. Stop and timeout abort active work and no new profiles or provider pairs start after abort.
 
 The feed returns a **raw body**, not the standard envelope:
 

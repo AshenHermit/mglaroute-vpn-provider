@@ -1,7 +1,7 @@
 import { CronService } from './cron.service';
 
 function harness(settingsOverrides: Record<string, any> = {}) {
-  const scanner = { runScan: jest.fn().mockResolvedValue(undefined) };
+  const scanner = { runScan: jest.fn().mockResolvedValue({ started: true }) };
   const settings = {
     getSettings: jest.fn().mockResolvedValue({
       enabled: true,
@@ -42,5 +42,16 @@ describe('CronService', () => {
     await h.service.handleCron();
 
     expect(h.scanner.runScan).not.toHaveBeenCalled();
+  });
+
+  it('does not touch cron timestamps when a scan is already running', async () => {
+    const h = harness();
+    h.scanner.runScan.mockResolvedValue({ started: false, reason: 'already-running' });
+    (h.service as any).lastScanAt = new Date(Date.now() - 301_000);
+    (h.service as any).nextScanAt = new Date('2026-01-01T00:00:00Z');
+
+    await h.service.handleCron();
+
+    expect((h.service as any).nextScanAt).toEqual(new Date('2026-01-01T00:00:00Z'));
   });
 });

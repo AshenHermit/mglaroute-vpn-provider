@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { Readable } from 'stream';
 import { XraySessionError } from './xray-delay.service';
+import { ScanAbortError } from './scan-abort';
 import { ServiceCheckService } from './service-check.service';
 
 const proxy = { protocol: 'http', host: '127.0.0.1', port: 1080 } as const;
@@ -105,6 +106,23 @@ describe('ServiceCheckService.checkServiceProfile', () => {
       [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] }], proxy, 1000);
     expect(r).toMatchObject({ reachable: false, failureCode: 'request_failed' });
     expect(typeof r.latencyMs).toBe('number');
+  });
+
+  it('external abort rejects with ScanAbortError', async () => {
+    const controller = new AbortController();
+    getSpy.mockImplementation((_url: string, config: any) => {
+      config.signal.addEventListener('abort', () => {
+        const error = new Error('canceled');
+        error.name = 'CanceledError';
+        throw error;
+      });
+      return Promise.reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }));
+    });
+    controller.abort();
+
+    await expect(service.checkServiceProfile(
+      [{ url: 'https://a.test', bodyBytes: 0, acceptedCodes: [] }], proxy, 1000, controller.signal,
+    )).rejects.toBeInstanceOf(ScanAbortError);
   });
 
   it('sends proxy + timeout + stream responseType', async () => {

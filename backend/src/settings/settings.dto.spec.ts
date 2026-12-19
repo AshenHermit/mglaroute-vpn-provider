@@ -41,4 +41,24 @@ describe('UpdateSettingsDto', () => {
     const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
     expect(errors.some((error) => error.property === 'providerResultExpirationSeconds')).toBe(true);
   });
+
+  it('accepts scanner control limits', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, {
+      scanTimeoutSeconds: 1800,
+      maxProfilesPerScan: 500,
+    });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors).toHaveLength(0);
+  });
+
+  it('rejects scanner control limits outside their bounds', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, {
+      scanTimeoutSeconds: 59,
+      maxProfilesPerScan: 0,
+    });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.map((error) => error.property)).toEqual(
+      expect.arrayContaining(['scanTimeoutSeconds', 'maxProfilesPerScan']),
+    );
+  });
 });

@@ -7,6 +7,7 @@ import { Profile, Protocol } from '../profiles/profile.entity';
 import { ProviderProxyEndpoint } from '../provider-proxies/provider-endpoint.entity';
 import * as providerBuilder from '../provider-proxies/provider-outbound.builder';
 import { XrayDelayService, XraySessionError } from './xray-delay.service';
+import { ScanAbortError } from './scan-abort';
 
 function makeProfile(overrides: Partial<Profile> = {}): Profile {
   return {
@@ -105,6 +106,15 @@ describe('XrayDelayService', () => {
       timeout: 5000,
     });
     expect(connectSpy).toHaveBeenCalled();
+  });
+
+  it('withProxy rejects an already-aborted signal without spawning xray', async () => {
+    const controller = new AbortController();
+    controller.abort('stopped');
+
+    await expect(service.withProxy(makeProfile(), 5000, async () => 'unused', null, controller.signal))
+      .rejects.toBeInstanceOf(ScanAbortError);
+    expect(spawnSpy).not.toHaveBeenCalled();
   });
 
   it('withProxy propagates XraySessionError from the callback so the scanner can retry', async () => {

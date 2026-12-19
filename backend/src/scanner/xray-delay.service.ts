@@ -9,6 +9,7 @@ import { Profile } from '../profiles/profile.entity';
 import { ProviderProxyEndpoint } from '../provider-proxies/provider-endpoint.entity';
 import { buildProviderOutbound } from '../provider-proxies/provider-outbound.builder';
 import { buildDelayConfig, buildXrayOutbound } from './xray-outbound.builder';
+import { isAbortError, throwIfAborted } from './scan-abort';
 
 const PING_URL = process.env.XRAY_PING_URL || 'https://www.google.com/generate_204';
 const INTER_REQUEST_DELAY_MS = 100;
@@ -39,12 +40,14 @@ export class XrayDelayService {
     profile: Profile,
     timeoutMs: number,
     providerEndpoint?: ProviderProxyEndpoint | null,
+    signal?: AbortSignal,
   ): Promise<number | null> {
     return this.withProxy(
       profile,
       timeoutMs,
-      (proxy) => this.probeDelay(proxy, timeoutMs),
+      (proxy) => this.probeDelay(proxy, timeoutMs, signal),
       providerEndpoint,
+      signal,
     );
   }
 
@@ -53,11 +56,13 @@ export class XrayDelayService {
     timeoutMs: number,
     callback: (proxy: DelayProxy) => Promise<T>,
     providerEndpoint?: ProviderProxyEndpoint | null,
+    signal?: AbortSignal,
   ): Promise<T | null> {
     let configDir: string | null = null;
     let child: childProcess.ChildProcess | null = null;
 
     try {
+      throwIfAborted(signal);
       if (!buildXrayOutbound(profile)) return null;
 
       let provider: { tag: 'provider-out'; outbound: Record<string, any> } | undefined;
@@ -85,7 +90,8 @@ export class XrayDelayService {
         child.stdout?.on('data', () => undefined);
         child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
 
-        if (await this.waitForPort(port)) break;
+        if (await this.waitForPort(port, signal)) break;
+        throwIfAborted(signal);
 
         const exitedBadly = typeof child.exitCode === 'number' && child.exitCode !== 0;
         const bindFailure = exitedBadly || /address already in use|failed to listen|bind|permission denied/i.test(stderr);
@@ -100,8 +106,10 @@ export class XrayDelayService {
 
       if (!child) return null;
 
+      throwIfAborted(signal);
       return await callback({ protocol: 'http', host: '127.0.0.1', port });
     } catch (error: any) {
+      if (isAbortError(error)) throw error;
       this.logger.debug(`xray session failed: ${error?.message || error}`);
       if (error instanceof XraySessionError) throw error;
       return null;
@@ -111,9 +119,10 @@ export class XrayDelayService {
     }
   }
 
-  async probeDelay(proxy: DelayProxy, timeoutMs: number): Promise<number | null> {
+  async probeDelay(proxy: DelayProxy, timeoutMs: number, signal?: AbortSignal): Promise<number | null> {
     const samples: number[] = [];
     for (let attempt = 0; attempt < 2; attempt++) {
+      throwIfAborted(signal);
       const before = Date.now();
       let response;
       try {
@@ -121,14 +130,17 @@ export class XrayDelayService {
           proxy,
           timeout: timeoutMs,
           validateStatus: () => true,
+          signal,
         });
       } catch (error) {
+        if (isAbortError(error) || signal?.aborted) throwIfAborted(signal);
         throw new XraySessionError((error as Error)?.message ?? String(error));
       }
       const after = Date.now();
       if (response.status === 204 || response.status === 200) samples.push(after - before);
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, INTER_REQUEST_DELAY_MS));
     }
+    throwIfAborted(signal);
 
     const positive = samples.filter((value) => value > 0);
     return positive.length ? Math.min(...positive) : null;
@@ -157,10 +169,11 @@ export class XrayDelayService {
     });
   }
 
-  private async waitForPort(port: number): Promise<boolean> {
+  private async waitForPort(port: number, signal?: AbortSignal): Promise<boolean> {
     const timeoutMs = Number(process.env.XRAY_STARTUP_TIMEOUT_MS || 2000);
     const attempts = Math.max(1, Math.ceil(timeoutMs / 100));
     for (let attempt = 0; attempt < attempts; attempt++) {
+      throwIfAborted(signal);
       const connected = await new Promise<boolean>((resolve) => {
         const socket = net.connect({ host: '127.0.0.1', port });
         let settled = false;
@@ -168,14 +181,18 @@ export class XrayDelayService {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           socket.destroy();
           resolve(value);
         };
+        const onAbort = () => finish(false);
         const timer = setTimeout(() => finish(false), 100);
+        signal?.addEventListener('abort', onAbort, { once: true });
         socket.once('connect', () => finish(true));
         socket.once('error', () => finish(false));
       });
       if (connected) return true;
+      throwIfAborted(signal);
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     return false;

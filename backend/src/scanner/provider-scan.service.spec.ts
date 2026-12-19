@@ -2,6 +2,7 @@ import { Protocol } from '../profiles/profile.entity';
 import { SubscriptionStatus } from '../subscriptions/subscription.entity';
 import { computeProviderFingerprint } from '../provider-proxies/provider-fingerprint';
 import { XraySessionError } from './xray-delay.service';
+import { ScanAbortError } from './scan-abort';
 import { PROVIDER_SCAN_MAX_PAIRS, ProviderScanService } from './provider-scan.service';
 
 function providerFixture(id = 'prov-1') {
@@ -158,6 +159,16 @@ describe('computeProviderFingerprint', () => {
 });
 
 describe('ProviderScanService', () => {
+  it('rejects an already-aborted signal before scanning pairs', async () => {
+    const h = createHarness();
+    const controller = new AbortController();
+    controller.abort('stopped');
+
+    await expect(h.svc.scanAll(settingsFixture(), 1, 1000, controller.signal))
+      .rejects.toBeInstanceOf(ScanAbortError);
+    expect(h.providerRepo.find).not.toHaveBeenCalled();
+  });
+
   it('rotates past a candidate that fails with XraySessionError; second succeeds', async () => {
     const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
     h.xrayDelay.probeDelay.mockImplementationOnce(() => Promise.reject(new XraySessionError('boom')));

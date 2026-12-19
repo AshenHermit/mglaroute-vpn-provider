@@ -15,9 +15,16 @@ export class ScannerController {
   @ApiOperation({ summary: 'Manually trigger a scan' })
   @ApiResponse({ status: 202, description: 'Scan started' })
   async run() {
-    // Fire and forget
-    this.scannerService.runScan().catch(() => {});
-    return { started: true };
+    const result = await this.scannerService.runScan(false);
+    return { started: result.started, reason: result.reason ?? null };
+  }
+
+  @Post('stop')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: 'Stop the in-flight scan' })
+  @ApiResponse({ status: 202, description: 'Stop requested' })
+  stop() {
+    return this.scannerService.stopScan();
   }
 
   @Get('status')

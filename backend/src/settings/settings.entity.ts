@@ -50,6 +50,15 @@ export class ScannerSettings {
   @Column({ default: 900 })
   providerResultExpirationSeconds: number;
 
+  @Column({ default: 1800 })
+  scanTimeoutSeconds: number;
+
+  @Column({ default: 500 })
+  maxProfilesPerScan: number;
+
+  @Column({ default: '' })
+  profileScanCursor: string;
+
   @CreateDateColumn()
   createdAt: Date;
 

@@ -17,6 +17,7 @@ import { resolveServiceUrls } from './service-urls';
 import { AnycastService } from './anycast.service';
 import { resolveProfileIp } from './resolve-ip';
 import { XrayDelayService, XraySessionError } from './xray-delay.service';
+import { isAbortError, ScanStopReason, throwIfAborted } from './scan-abort';
 
 const XRAY_RETRY_ATTEMPTS = 3;
 const XRAY_RETRY_DELAY_MS = 100;
@@ -30,9 +31,34 @@ import { ProviderScanService } from './provider-scan.service';
 export class ScannerService {
   private readonly logger = new Logger(ScannerService.name);
   private running = false;
+  private stopping = false;
+  private abortController?: AbortController;
+  private abortReason: ScanStopReason | null = null;
+  private startedAt: Date | null = null;
+  private lastHeartbeatAt: Date | null = null;
   private lastScanAt: Date | null = null;
   private nextScanAt: Date | null = null;
-  private lastScanResult: any = { profilesScanned: 0, succeeded: 0, failed: 0, details: [] };
+  private scanTimeoutSeconds = 1800;
+  private maxProfilesPerScan = 500;
+  private profileScanCursor = '';
+  private progress = {
+    phase: 'idle' as 'idle' | 'subscriptions' | 'profiles' | 'providers' | 'finishing',
+    profilesScanned: 0,
+    profilesTotal: 0,
+    profilesSkipped: 0,
+    providerPairsScanned: 0,
+    providerPairsSkipped: 0,
+    elapsedMs: null as number | null,
+  };
+  private lastScanResult: any = {
+    status: 'completed' as 'completed' | ScanStopReason,
+    profilesScanned: 0,
+    succeeded: 0,
+    failed: 0,
+    providerPairsScanned: 0,
+    providerPairsSkipped: 0,
+    details: [] as any[],
+  };
 
   constructor(
     @InjectRepository(Subscription)
@@ -63,49 +89,155 @@ export class ScannerService {
   getStatus() {
     return {
       running: this.running,
+      stopping: this.stopping,
+      startedAt: this.startedAt,
+      lastHeartbeatAt: this.lastHeartbeatAt,
       lastScanAt: this.lastScanAt,
       nextScanAt: this.nextScanAt,
+      progress: { ...this.progress },
       lastScanResult: this.lastScanResult,
     };
   }
 
-  async runScan(): Promise<void> {
-    if (this.running) return;
+  stopScan(): { stopping: boolean } {
+    if (!this.running || !this.abortController) return { stopping: false };
+    this.stopping = true;
+    this.abortReason = 'stopped';
+    this.lastHeartbeatAt = new Date();
+    this.abortController.abort('stopped');
+    return { stopping: true };
+  }
+
+  async runScan(waitForCompletion = true): Promise<{ started: boolean; reason?: 'already-running' | 'stopping' }> {
+    if (this.running) {
+      return { started: false, reason: this.stopping ? 'stopping' : 'already-running' };
+    }
     this.running = true;
+    this.stopping = false;
+    this.abortReason = null;
+    this.startedAt = new Date();
+    this.lastHeartbeatAt = new Date();
+    this.progress = {
+      phase: 'subscriptions',
+      profilesScanned: 0,
+      profilesTotal: 0,
+      profilesSkipped: 0,
+      providerPairsScanned: 0,
+      providerPairsSkipped: 0,
+      elapsedMs: 0,
+    };
+
+    const controller = new AbortController();
+    this.abortController = controller;
+    const work = this.executeScan(controller.signal, controller);
+    if (waitForCompletion) {
+      await work;
+    }
+    return { started: true };
+  }
+
+  private async executeScan(signal: AbortSignal, controller: AbortController): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const armTimeout = () => {
+      if (timer) clearTimeout(timer);
+      if (!this.running || signal.aborted) return;
+      timer = setTimeout(() => {
+        if (!this.running) return;
+        this.abortReason = 'timeout';
+        controller.abort('timeout');
+      }, Math.max(60, this.scanTimeoutSeconds) * 1000);
+    };
+    armTimeout();
+
     const results: any[] = [];
+    let providerResults: any[] = [];
+    let status: 'completed' | ScanStopReason = 'completed';
+    let errorMessage: string | undefined;
+    let intervalSeconds = 300;
+
     try {
       const settings = await this.settingsService.getSettings();
       const concurrency = Math.max(1, settings?.concurrency ?? 10);
       const timeoutMs = settings?.timeoutMs ?? 5000;
-      const intervalSeconds = settings?.intervalSeconds ?? 300;
+      intervalSeconds = settings?.intervalSeconds ?? 300;
+      this.scanTimeoutSeconds = Number(settings?.scanTimeoutSeconds ?? 1800);
+      this.maxProfilesPerScan = Math.max(1, Number(settings?.maxProfilesPerScan ?? 500));
+      this.profileScanCursor = settings?.profileScanCursor ?? this.profileScanCursor;
+      armTimeout();
 
       const subscriptions = await this.subscriptionsRepository.find({ where: { enabled: true } });
+      const candidates: Profile[] = [];
       for (const sub of subscriptions) {
+        throwIfAborted(signal);
         try {
-          const subResults = await this.scanSubscription(sub, concurrency, timeoutMs, settings);
-          results.push(...subResults);
+          const profiles = await this.refreshSubscription(sub, timeoutMs, settings, signal);
+          candidates.push(...profiles);
         } catch (err: any) {
+          if (isAbortError(err)) throw err;
           this.logger.error(`Scan failed for subscription ${sub.id}: ${err?.message || err}`);
           await this.subscriptionsService.markFetchError(sub.id, err?.message || String(err));
         }
       }
+      this.lastHeartbeatAt = new Date();
 
-      const providerResults = await this.providerScanService.scanAll(settings as any, concurrency, timeoutMs);
+      const sorted = [...candidates].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      const startIndex = this.profileScanCursor
+        ? Math.max(0, sorted.findIndex((p) => String(p.id) >= this.profileScanCursor))
+        : 0;
+      const selected = sorted.slice(startIndex, startIndex + this.maxProfilesPerScan);
+      const nextCursor = sorted[startIndex + this.maxProfilesPerScan]?.id ?? '';
+      this.progress.phase = 'profiles';
+      this.progress.profilesTotal = selected.length;
 
+      const onlineServices = await this.onlineServicesRepository.find({ where: { isEnabled: true } });
+      await this.scanProfiles(selected, onlineServices, settings, timeoutMs, concurrency, results, signal);
+
+      this.profileScanCursor = nextCursor;
+      if (typeof (this.settingsService as any).updateSettings === 'function') {
+        await (this.settingsService as any).updateSettings({ profileScanCursor: nextCursor });
+      }
+
+      throwIfAborted(signal);
+      this.progress.phase = 'providers';
+      this.lastHeartbeatAt = new Date();
+      providerResults = await this.providerScanService.scanAll(settings as any, concurrency, timeoutMs, signal);
+      this.progress.providerPairsScanned = providerResults.length;
+      this.progress.providerPairsSkipped = this.providerScanService.lastRunSkippedPairs ?? 0;
+      this.progress.phase = 'finishing';
+      status = 'completed';
+    } catch (err: any) {
+      if (isAbortError(err)) {
+        status = this.abortReason ?? 'stopped';
+      } else {
+        status = 'failed';
+        errorMessage = err?.message || String(err);
+        this.logger.error(`Scan failed: ${errorMessage}`);
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      this.progress.elapsedMs = this.startedAt ? Date.now() - this.startedAt.getTime() : null;
+      if (status !== 'completed') {
+        this.progress.profilesSkipped = Math.max(0, this.progress.profilesTotal - this.progress.profilesScanned);
+      }
+      this.lastHeartbeatAt = new Date();
       this.lastScanAt = new Date();
-      this.nextScanAt = new Date(this.lastScanAt.getTime() + intervalSeconds * 1000);
+      this.nextScanAt = status === 'completed'
+        ? new Date(this.lastScanAt.getTime() + intervalSeconds * 1000)
+        : null;
       this.lastScanResult = {
-        // Direct profile scans only; provider chain pairs are reported separately so the
-        // number never double counts a profile that was also probed through a provider.
+        status,
         profilesScanned: results.length,
         succeeded: results.filter((r) => !r.error).length,
         failed: results.filter((r) => Boolean(r.error)).length,
         providerPairsScanned: providerResults.length,
         providerPairsSkipped: this.providerScanService.lastRunSkippedPairs ?? 0,
         details: [...results, ...providerResults],
+        ...(errorMessage ? { error: errorMessage } : {}),
       };
-    } finally {
       this.running = false;
+      this.stopping = false;
+      this.startedAt = null;
+      this.abortController = undefined;
     }
   }
 
@@ -117,12 +249,17 @@ export class ScannerService {
     return elapsed >= interval * 60_000;
   }
 
-  private async scanSubscription(sub: Subscription, concurrency: number, timeoutMs: number, settings: any): Promise<any[]> {
+  private async refreshSubscription(
+    sub: Subscription,
+    timeoutMs: number,
+    settings: any,
+    signal: AbortSignal,
+  ): Promise<Profile[]> {
     let profiles: Profile[];
 
     if (this.shouldRefresh(sub)) {
       try {
-        const response = await axios.get(sub.url, { timeout: timeoutMs, proxy: false });
+        const response = await axios.get(sub.url, { timeout: timeoutMs, proxy: false, signal });
         const text = typeof response.data === 'string' ? response.data : JSON.stringify(response.data);
         const { profiles: parsed } = this.parserService.parseSubscriptionText(text);
         profiles = await upsertParsedProfiles(this.profilesRepository, sub.id, parsed as Profile[]);
@@ -130,6 +267,7 @@ export class ScannerService {
         await this.subscriptionsService.updateStatus(sub.id, SubscriptionStatus.ACTIVE);
         await markMissingParsedProfiles(this.profilesRepository, sub.id, profiles.map((p) => p.serverId));
       } catch (err: any) {
+        if (isAbortError(err) || signal.aborted) throw err;
         this.logger.warn(`Fetch failed for subscription ${sub.id}: ${err?.message || err}`);
         await this.subscriptionsService.markFetchError(sub.id, err?.message || String(err));
         profiles = await this.profilesRepository.find({ where: { subscriptionId: sub.id } });
@@ -138,8 +276,7 @@ export class ScannerService {
       profiles = await this.profilesRepository.find({ where: { subscriptionId: sub.id, present: true } });
     }
 
-    const onlineServices = await this.onlineServicesRepository.find({ where: { isEnabled: true } });
-    return this.scanProfiles(profiles, onlineServices, settings, timeoutMs, concurrency);
+    return profiles;
   }
 
   private async scanProfiles(
@@ -148,23 +285,28 @@ export class ScannerService {
     settings: any,
     timeoutMs: number,
     concurrency: number,
-  ): Promise<any[]> {
-    const results: any[] = [];
+    results: any[],
+    signal: AbortSignal,
+  ): Promise<void> {
     let cursor = 0;
     const workers = Array.from({ length: Math.min(concurrency, profiles.length || 1) }, async () => {
       while (cursor < profiles.length) {
+        if (signal.aborted) return;
         const profile = profiles[cursor++];
         try {
-          results.push(await this.scanProfile(profile, onlineServices, settings, timeoutMs));
+          const result = await this.scanProfile(profile, onlineServices, settings, timeoutMs, signal);
+          results.push(result);
         } catch (err: any) {
+          if (isAbortError(err) || signal.aborted) return;
           const message = err?.message || String(err);
           this.logger.warn(`Profile scan failed for ${profile.id}: ${message}`);
           results.push({ profileId: profile.id, latency: null, reachable: false, error: message });
         }
+        this.progress.profilesScanned = results.length;
+        this.lastHeartbeatAt = new Date();
       }
     });
     await Promise.all(workers);
-    return results;
   }
 
   private async scanProfile(
@@ -172,7 +314,9 @@ export class ScannerService {
     onlineServices: OnlineService[],
     settings: any,
     timeoutMs: number,
+    signal: AbortSignal,
   ): Promise<any> {
+    throwIfAborted(signal);
     const decodedServices = onlineServices.map((service) => ({
       ...service, testUrls: decodeTestUrls(service.testUrls),
     }));
@@ -182,7 +326,7 @@ export class ScannerService {
     let outcomes: Map<string, ServiceCheckOutcome> | null = null;
 
     if (useTcpOnly) {
-      latency = await this.latencyService.measureLatency(profile.address, profile.port, timeoutMs);
+      latency = await this.latencyService.measureLatency(profile.address, profile.port, timeoutMs, signal);
     } else {
       const expirationMs = Math.max(1, Number(settings?.serviceCheckExpirationSeconds ?? 3600)) * 1000;
       const checkedAt = profile.servicesCheckedAt ? new Date(profile.servicesCheckedAt).getTime() : 0;
@@ -193,18 +337,20 @@ export class ScannerService {
       for (let attempt = 0; attempt < XRAY_RETRY_ATTEMPTS; attempt++) {
         try {
           session = await this.xrayDelayService.withProxy(profile, timeoutMs, async (proxy) => {
-            const delay = await this.xrayDelayService.probeDelay(proxy, timeoutMs);
+            const delay = await this.xrayDelayService.probeDelay(proxy, timeoutMs, signal);
             if (delay === null || !due) return { delay, outcomes: null as Map<string, ServiceCheckOutcome> | null };
             const collected = new Map<string, ServiceCheckOutcome>();
             for (const service of decodedServices) {
+              throwIfAborted(signal);
               const resolved = resolveServiceUrls(service.testUrls, settings);
-              collected.set(service.id, await this.serviceCheckService.checkServiceProfile(resolved, proxy, timeoutMs));
+              collected.set(service.id, await this.serviceCheckService.checkServiceProfile(resolved, proxy, timeoutMs, signal));
             }
             return { delay, outcomes: collected };
-          });
+          }, null, signal);
           if (session === null) throw new XraySessionError('xray session unavailable');
           break;
         } catch (error) {
+          if (isAbortError(error) || signal.aborted) throw error;
           const exhausted = attempt === XRAY_RETRY_ATTEMPTS - 1;
           if (!(error instanceof XraySessionError) || exhausted) {
             if (error instanceof XraySessionError) {
@@ -221,6 +367,7 @@ export class ScannerService {
             }
             throw error;
           }
+          throwIfAborted(signal);
           await new Promise((resolve) => setTimeout(resolve, XRAY_RETRY_DELAY_MS));
         }
       }

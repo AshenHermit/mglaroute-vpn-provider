@@ -14,6 +14,7 @@ import { ProfileProviderServiceResult } from './profile-provider-service-result.
 import { ServiceCheckService, ServiceCheckOutcome } from './service-check.service';
 import { XrayDelayService, XraySessionError } from './xray-delay.service';
 import { resolveProfileIp } from './resolve-ip';
+import { isAbortError, throwIfAborted } from './scan-abort';
 import { scoreAnycastWindow, ANYCAST_WINDOW_SIZE } from './anycast.service';
 import { computeServicesFingerprint } from './service-fingerprint';
 import { decodeTestUrls } from '../online-services/service-test-url';
@@ -86,7 +87,9 @@ export class ProviderScanService {
     settings: ProviderScanSettings,
     concurrency = 1,
     timeoutMs = 5000,
+    signal?: AbortSignal,
   ): Promise<ProviderScanResult[]> {
+    throwIfAborted(signal);
     if (!this.xrayDelayService.isAvailable()) {
       this.logger.warn('provider scan skipped: xray binary unavailable');
       return [];
@@ -140,6 +143,7 @@ export class ProviderScanService {
     let cursor = 0;
     const workers = Array.from({ length: workerCount }, async () => {
       while (cursor < scheduled.length) {
+        throwIfAborted(signal);
         const index = cursor++;
         const pair = scheduled[index];
         const result = await this.scanPair(
@@ -149,6 +153,7 @@ export class ProviderScanService {
           services || [],
           settings || {},
           timeoutMs,
+          signal,
         );
         if (result) results[index] = result;
       }
@@ -164,6 +169,7 @@ export class ProviderScanService {
     services: OnlineService[],
     settings: ProviderScanSettings,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<ProviderScanResult | null> {
     try {
       const baseFingerprint = computeServicesFingerprint(
@@ -201,8 +207,9 @@ export class ProviderScanService {
               profile,
               timeoutMs,
               async (proxy) =>
-                this.runProviderSession(proxy, timeoutMs, services, settings, stored, provider, endpoint, baseFingerprint),
+                this.runProviderSession(proxy, timeoutMs, services, settings, stored, provider, endpoint, baseFingerprint, signal),
               endpoint,
+              signal,
             );
           } catch (error) {
             if (error instanceof XraySessionError) {
@@ -316,6 +323,7 @@ export class ProviderScanService {
         failureCode,
       };
     } catch (err) {
+      if (isAbortError(err)) throw err;
       this.logger.warn(
         `provider scan failed for profile ${profile.id} provider ${provider.id} (${errorName(err)})`,
       );
@@ -339,9 +347,11 @@ export class ProviderScanService {
     provider: ProviderProxy,
     endpoint: ProviderProxyEndpoint,
     baseFingerprint: string,
+    signal?: AbortSignal,
   ): Promise<SessionOutcome> {
+    throwIfAborted(signal);
     const endpointFingerprint = computeProviderFingerprint(baseFingerprint, provider, endpoint);
-    const delay = await this.xrayDelayService.probeDelay(proxy as any, timeoutMs);
+    const delay = await this.xrayDelayService.probeDelay(proxy as any, timeoutMs, signal);
     if (delay === null) return { delay: null, outcomes: null, endpointFingerprint };
     if (!this.serviceChecksDue(stored, endpointFingerprint, settings)) {
       return { delay, outcomes: null, endpointFingerprint };
@@ -353,10 +363,10 @@ export class ProviderScanService {
         try {
           outcomes.set(
             service.id,
-            await this.serviceCheckService.checkServiceProfile(urls, proxy as any, timeoutMs),
+            await this.serviceCheckService.checkServiceProfile(urls, proxy as any, timeoutMs, signal),
           );
         } catch (error) {
-          if (error instanceof XraySessionError) throw error;
+          if (isAbortError(error) || error instanceof XraySessionError) throw error;
           outcomes.set(service.id, {
             reachable: false,
             latencyMs: 0,

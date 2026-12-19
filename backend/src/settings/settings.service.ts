@@ -29,6 +29,8 @@ export class SettingsService implements OnModuleInit {
         serviceSuccessStatusCodes: '',
         geonodeSyncIntervalSeconds: 3600,
         providerResultExpirationSeconds: 900,
+        scanTimeoutSeconds: 1800,
+        maxProfilesPerScan: 500,
       });
       await this.settingsRepository.save(defaults);
     }

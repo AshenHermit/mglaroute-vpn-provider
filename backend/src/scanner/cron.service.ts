@@ -24,7 +24,11 @@ export class CronService {
     if (this.lastScanAt && now - this.lastScanAt.getTime() < intervalMs) return;
 
     this.logger.log(`Cron triggered (interval: ${settings.intervalSeconds ?? 300}s)`);
-    await this.scannerService.runScan();
+    const result = await this.scannerService.runScan(false);
+    if (!result.started) {
+      this.logger.log('Scan already running; cron tick skipped');
+      return;
+    }
     this.lastScanAt = new Date();
     this.nextScanAt = new Date(Date.now() + intervalMs);
   }
