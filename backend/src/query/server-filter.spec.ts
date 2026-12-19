@@ -180,13 +180,20 @@ describe('applyServerSort', () => {
   it('sorts by provider profile anycast score with confidence sort', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'confidence_desc', undefined, { id: 'provider-1' });
-    expect(qb.orderBy).toHaveBeenCalledWith('providerResult.anycastScore', 'DESC', 'NULLS LAST');
+    expect(qb.orderBy).toHaveBeenCalledWith('providerConfidence', 'DESC', 'NULLS LAST');
+    expect(qb.addSelect).toHaveBeenCalledWith('providerResult.anycastScore', 'providerConfidence');
   });
 
   it('sorts by provider profile latency without services', () => {
     const qb = makeQb();
     applyServerSort(qb as any, 'latency_desc', undefined, { id: 'provider-1' });
-    expect(qb.orderBy).toHaveBeenCalledWith('providerResult.latencyMs', 'DESC', 'NULLS LAST');
+    expect(qb.orderBy).toHaveBeenCalledWith('providerLatency', 'DESC', 'NULLS LAST');
+  });
+
+  it('exposes joined provider latency under an alias for skip/take pagination', () => {
+    const qb = makeQb();
+    applyServerSort(qb as any, 'latency_desc', undefined, { id: 'provider-1' });
+    expect(qb.addSelect).toHaveBeenCalledWith('providerResult.latencyMs', 'providerLatency');
   });
 
   it('sorts by provider service median and provider latency with services', () => {
@@ -206,7 +213,7 @@ describe('applyServerSort', () => {
     expect(expr).not.toContain(':providerFreshSince');
     expect(alias).toBe('svcmedian');
     expect(qb.orderBy).toHaveBeenCalledWith('svcmedian', 'ASC', 'NULLS LAST');
-    expect(qb.addOrderBy).toHaveBeenCalledWith('providerResult.latencyMs', 'ASC', 'NULLS LAST');
+    expect(qb.addOrderBy).toHaveBeenCalledWith('providerLatency', 'ASC', 'NULLS LAST');
     expect(qb.addOrderBy).toHaveBeenCalledWith('profile.id', 'ASC');
     expect(qb.setParameter).toHaveBeenCalledWith('svcMedianIds', ['svc-1']);
     // Service delays use the service-check window (default 3600s), not the provider result window.

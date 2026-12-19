@@ -134,6 +134,10 @@ export function applyServerSort(
   services?: string[],
   provider?: { id: string; freshSince?: Date; serviceFreshSince?: Date },
 ): void {
+  const providerColumn = (column: string, alias: string): string => {
+    qb.addSelect(`providerResult.${column}`, alias);
+    return alias;
+  };
   const isLatencySort = !sort || sort === 'latency_asc' || sort === 'latency_desc' || !KNOWN_SORTS.has(sort);
   if (isLatencySort && services?.length) {
     const dir = sort === 'latency_desc' ? 'DESC' : 'ASC';
@@ -157,19 +161,35 @@ export function applyServerSort(
     // alias would not match the ORDER BY reference.
     qb.addSelect(medianExpr, 'svcmedian');
     qb.orderBy('svcmedian', dir, 'NULLS LAST');
-    qb.addOrderBy(provider ? 'providerResult.latencyMs' : 'profile.lastLatencyMs', dir, 'NULLS LAST');
+    qb.addOrderBy(
+      provider ? providerColumn('latencyMs', 'providerLatency') : 'profile.lastLatencyMs',
+      dir,
+      'NULLS LAST',
+    );
     qb.addOrderBy('profile.id', 'ASC');
     return;
   }
   switch (sort) {
     case 'latency_desc':
-      qb.orderBy(provider ? 'providerResult.latencyMs' : 'profile.lastLatencyMs', 'DESC', 'NULLS LAST');
+      qb.orderBy(
+        provider ? providerColumn('latencyMs', 'providerLatency') : 'profile.lastLatencyMs',
+        'DESC',
+        'NULLS LAST',
+      );
       break;
     case 'confidence_desc':
-      qb.orderBy(provider ? 'providerResult.anycastScore' : 'profile.anycastScore', 'DESC', 'NULLS LAST');
+      qb.orderBy(
+        provider ? providerColumn('anycastScore', 'providerConfidence') : 'profile.anycastScore',
+        'DESC',
+        'NULLS LAST',
+      );
       break;
     case 'confidence_asc':
-      qb.orderBy(provider ? 'providerResult.anycastScore' : 'profile.anycastScore', 'ASC', 'NULLS LAST');
+      qb.orderBy(
+        provider ? providerColumn('anycastScore', 'providerConfidence') : 'profile.anycastScore',
+        'ASC',
+        'NULLS LAST',
+      );
       break;
     case 'name_asc':
       qb.orderBy('profile.name', 'ASC', 'NULLS LAST');
@@ -197,6 +217,10 @@ export function applyServerSort(
       break;
     case 'latency_asc':
     default:
-      qb.orderBy(provider ? 'providerResult.latencyMs' : 'profile.lastLatencyMs', 'ASC', 'NULLS LAST');
+      qb.orderBy(
+        provider ? providerColumn('latencyMs', 'providerLatency') : 'profile.lastLatencyMs',
+        'ASC',
+        'NULLS LAST',
+      );
   }
 }

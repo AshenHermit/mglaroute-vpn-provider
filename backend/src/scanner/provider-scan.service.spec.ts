@@ -170,6 +170,8 @@ describe('ProviderScanService', () => {
     // Local session failure is not an endpoint verdict: health stays unknown for e-1.
     expect(h.endpoints[0].lastCheckOk).toBeNull();
     expect(h.endpoints[1].lastCheckOk).toBe(true);
+    expect(h.endpoints[1].healthLatencyMs).toBe(42);
+    expect(h.endpoints[1].lastCheckedAt).toBeInstanceOf(Date);
     const row = storedRowOf(h, 'p-1', 'prov-1');
     expect(row).toBeDefined();
     expect(row.reachable).toBe(true);

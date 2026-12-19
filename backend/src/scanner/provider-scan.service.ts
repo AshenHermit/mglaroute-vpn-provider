@@ -233,7 +233,7 @@ export class ProviderScanService {
         }
       }
 
-      if (usedEndpoint) await this.markEndpointHealthy(usedEndpoint);
+      if (usedEndpoint) await this.markEndpointHealthy(usedEndpoint, latencyMs);
 
       const resolvedIp = await resolveProfileIp((profile as any).address);
 
@@ -388,9 +388,13 @@ export class ProviderScanService {
     await this.providerProxyEndpointRepository.save(endpoint);
   }
 
-  private async markEndpointHealthy(endpoint: ProviderProxyEndpoint): Promise<void> {
+  private async markEndpointHealthy(
+    endpoint: ProviderProxyEndpoint,
+    latencyMs?: number | null,
+  ): Promise<void> {
     endpoint.lastCheckOk = true;
     endpoint.lastCheckedAt = new Date();
+    if (latencyMs !== null && latencyMs !== undefined) endpoint.healthLatencyMs = latencyMs;
     await this.providerProxyEndpointRepository.save(endpoint);
   }
 }

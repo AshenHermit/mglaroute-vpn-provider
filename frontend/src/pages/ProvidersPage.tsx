@@ -50,6 +50,7 @@ interface ProviderEndpoint {
   port: number;
   priority: number;
   enabled: boolean;
+  lastCheckedAt: string | null;
   lastCheckOk: boolean | null;
   healthLatencyMs: number | null;
   configUri: string | null;
@@ -729,11 +730,20 @@ export function ProvidersPage() {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        {endpoint.lastCheckOk === null
-                          ? '—'
-                          : endpoint.lastCheckOk
-                            ? 'OK'
-                            : 'Failed'}
+                        <div className="flex flex-col gap-1">
+                          <span>
+                            {endpoint.lastCheckedAt
+                              ? new Date(endpoint.lastCheckedAt).toLocaleString()
+                              : '—'}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {endpoint.lastCheckOk === null
+                              ? 'Not checked'
+                              : endpoint.lastCheckOk
+                                ? 'OK'
+                                : 'Failed'}
+                          </span>
+                        </div>
                       </TableCell>
                       <TableCell>
                         {endpoint.healthLatencyMs === null ? '—' : `${endpoint.healthLatencyMs} ms`}

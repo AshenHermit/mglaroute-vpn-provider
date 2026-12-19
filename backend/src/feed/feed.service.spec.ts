@@ -47,6 +47,7 @@ function setup(
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     addOrderBy: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
     setParameter: jest.fn().mockReturnThis(),
     take: jest.fn().mockReturnThis(),
     getMany: jest.fn().mockResolvedValue(profiles),
@@ -296,7 +297,7 @@ describe('FeedService.generate — provider format', () => {
     expect(serviceFreshSince).toBeInstanceOf(Date);
     expect(Date.now() - serviceFreshSince.getTime()).toBeGreaterThanOrEqual(3_600_000);
     expect(Date.now() - serviceFreshSince.getTime()).toBeLessThan(3_601_000);
-    const sortCall = qb.orderBy.mock.calls.find((args: any[]) => args[0] === 'providerResult.latencyMs');
+    const sortCall = qb.orderBy.mock.calls.find((args: any[]) => args[0] === 'providerLatency');
     expect(sortCall).toBeDefined();
   });
 
