@@ -22,6 +22,7 @@ export interface GeoNodeProxyRow {
   port?: number | string;
   protocols?: string[];
   uptime?: number | string;
+  upTime?: number | string;
   responseTime?: number | string;
   lastChecked?: string | number | Date | null;
 }
@@ -171,7 +172,7 @@ export class GeoNodeSyncService {
 
   private healthFromRow(row: GeoNodeProxyRow): HealthInfo {
     const lastCheckedAt = row.lastChecked ? new Date(row.lastChecked) : new Date();
-    const uptime = this.toNumber(row.uptime);
+    const uptime = this.toNumber(row.upTime ?? row.uptime);
     const responseTime = this.toNumber(row.responseTime);
     return {
       lastCheckedAt,
@@ -189,7 +190,10 @@ export class GeoNodeSyncService {
   private async fetchProxyList(): Promise<GeoNodeProxyRow[]> {
     try {
       const response = await axios.get(GEONODE_URL, { proxy: false, timeout: 10000 });
-      return Array.isArray(response.data) ? (response.data as GeoNodeProxyRow[]) : [];
+      const payload = response.data as GeoNodeProxyRow[] | { data?: GeoNodeProxyRow[] } | undefined;
+      if (Array.isArray(payload)) return payload;
+      if (Array.isArray(payload?.data)) return payload.data;
+      return [];
     } catch (err) {
       this.logger.error(
         `GeoNode proxy list fetch failed: ${err instanceof Error ? err.message : String(err)}`,

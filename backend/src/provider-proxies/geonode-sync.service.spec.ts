@@ -9,6 +9,7 @@ interface GeoNodeRow {
   port?: number | string;
   protocols?: string[];
   uptime?: number | string;
+  upTime?: number | string;
   responseTime?: number | string;
   lastChecked?: string | number | Date | null;
 }
@@ -74,7 +75,7 @@ function harness(options: { providers?: any[]; endpoints?: any[] } = {}) {
 }
 
 function mockGeoNode(rows: GeoNodeRow[]) {
-  return jest.spyOn(axiosModule.default, 'get').mockResolvedValue({ data: rows });
+  return jest.spyOn(axiosModule.default, 'get').mockResolvedValue({ data: { data: rows } });
 }
 
 describe('GeoNodeSyncService', () => {
@@ -173,6 +174,28 @@ describe('GeoNodeSyncService', () => {
     expect(e2.lastCheckOk).toBeUndefined();
     expect(h.endpointsRepo.create).toHaveBeenCalledTimes(1);
     expect(h.endpointsRepo.save).toHaveBeenCalledWith(e1);
+  });
+
+  it('reads GeoNode upTime and responseTime from the API envelope', async () => {
+    const h = harness();
+    mockGeoNode([
+      geoRow({
+        ip: '4.4.4.4',
+        port: '1080',
+        protocols: ['socks5'],
+        upTime: 99.1,
+        responseTime: 250,
+        lastChecked: '2026-02-03T00:00:00Z',
+      }),
+    ]);
+
+    await h.service.syncAll();
+
+    const created = h.endpointsRepo.create.mock.calls.map((call) => call[0]);
+    expect(created).toHaveLength(1);
+    expect(created[0].lastCheckOk).toBe(true);
+    expect(created[0].healthLatencyMs).toBe(250);
+    expect(created[0].lastCheckedAt).toEqual(new Date('2026-02-03T00:00:00Z'));
   });
 
   it('creates provider with isp fallback to org and strips AS prefix', async () => {
