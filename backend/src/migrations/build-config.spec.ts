@@ -9,4 +9,15 @@ describe('production build configuration', () => {
       expect.arrayContaining([expect.stringContaining('spec.ts')]),
     );
   });
+
+  it('runs migrations from the freshly built backend image', () => {
+    const composePath = path.join(__dirname, '..', '..', '..', 'docker-compose.prod.yml');
+    const compose = fs.readFileSync(composePath, 'utf8');
+    const backendBlock = compose.match(/^  backend:\r?\n([\s\S]*?)(?=^  [a-z]|\z)/m)?.[1] ?? '';
+    const migrateBlock = compose.match(/^  migrate:\r?\n([\s\S]*?)(?=^  [a-z]|\z)/m)?.[1] ?? '';
+
+    expect(backendBlock).toContain('image: mglaroute-vpn-provider-backend:latest');
+    expect(migrateBlock).toContain('image: mglaroute-vpn-provider-backend:latest');
+    expect(migrateBlock).not.toContain('build:');
+  });
 });

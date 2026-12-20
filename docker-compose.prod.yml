@@ -45,9 +45,7 @@ services:
       - mglaroute
 
   migrate:
-    build:
-      context: .
-      target: backend-prod
+    image: mglaroute-vpn-provider-backend:latest
     container_name: mglaroute-migrate-prod
     environment:
       NODE_ENV: production
@@ -67,6 +65,7 @@ services:
       - mglaroute
 
   backend:
+    image: mglaroute-vpn-provider-backend:latest
     build:
       context: .
       target: backend-prod
