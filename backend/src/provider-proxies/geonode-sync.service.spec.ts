@@ -198,6 +198,26 @@ describe('GeoNodeSyncService', () => {
     expect(created[0].lastCheckedAt).toEqual(new Date('2026-02-03T00:00:00Z'));
   });
 
+  it('converts GeoNode Unix-second lastChecked to milliseconds', async () => {
+    const h = harness();
+    mockGeoNode([
+      geoRow({
+        ip: '4.4.4.5',
+        port: '1080',
+        protocols: ['socks5'],
+        upTime: 99,
+        responseTime: 123,
+        lastChecked: 1797787142,
+      }),
+    ]);
+
+    await h.service.syncAll();
+
+    const created = h.endpointsRepo.create.mock.calls.map((call) => call[0]);
+    expect(created).toHaveLength(1);
+    expect(created[0].lastCheckedAt).toEqual(new Date(1797787142 * 1000));
+  });
+
   it('creates provider with isp fallback to org and strips AS prefix', async () => {
     const rows: GeoNodeRow[] = [
       geoRow({

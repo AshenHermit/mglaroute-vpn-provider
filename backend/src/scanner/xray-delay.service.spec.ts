@@ -6,7 +6,7 @@ import axios from 'axios';
 import { Profile, Protocol } from '../profiles/profile.entity';
 import { ProviderProxyEndpoint } from '../provider-proxies/provider-endpoint.entity';
 import * as providerBuilder from '../provider-proxies/provider-outbound.builder';
-import { XrayDelayService, XraySessionError } from './xray-delay.service';
+import { ProviderProbeError, XrayDelayService, XraySessionError } from './xray-delay.service';
 import { ScanAbortError } from './scan-abort';
 
 function makeProfile(overrides: Partial<Profile> = {}): Profile {
@@ -124,6 +124,13 @@ describe('XrayDelayService', () => {
       throw sessionError;
     })).rejects.toBe(sessionError);
     expect(kill).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a provider probe error when a ping through the proxy fails', async () => {
+    getSpy.mockRejectedValueOnce(Object.assign(new Error('timeout of 4000ms exceeded'), { code: 'ECONNABORTED' }));
+
+    await expect(service.probeDelay({ protocol: 'http', host: '127.0.0.1', port: 4321 }, 5000))
+      .rejects.toBeInstanceOf(ProviderProbeError);
   });
 
   it('reports a proxy/session error when the core dies during a ping', async () => {

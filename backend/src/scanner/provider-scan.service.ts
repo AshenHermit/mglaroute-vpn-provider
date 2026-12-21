@@ -12,7 +12,7 @@ import { computeProviderFingerprint } from '../provider-proxies/provider-fingerp
 import { ProfileProviderResult } from './profile-provider-result.entity';
 import { ProfileProviderServiceResult } from './profile-provider-service-result.entity';
 import { ServiceCheckService, ServiceCheckOutcome } from './service-check.service';
-import { XrayDelayService, XraySessionError } from './xray-delay.service';
+import { ProviderProbeError, XrayDelayService, XraySessionError } from './xray-delay.service';
 import { resolveProfileIp } from './resolve-ip';
 import { isAbortError, throwIfAborted } from './scan-abort';
 import { scoreAnycastWindow, ANYCAST_WINDOW_SIZE } from './anycast.service';
@@ -192,6 +192,7 @@ export class ProviderScanService {
       // A candidate that dialed through the provider but produced no target sample is not a
       // provider failure: rotate to the next candidate and only then decide the verdict.
       let sawNoSample = false;
+      let sawProviderProbeError = false;
 
       if (candidates.length === 0) {
         failureCode = 'provider_no_endpoints';
@@ -212,6 +213,13 @@ export class ProviderScanService {
               signal,
             );
           } catch (error) {
+            if (error instanceof ProviderProbeError) {
+              // Provider chain probe failed: this endpoint is unhealthy, not merely unknown.
+              await this.markEndpointUnhealthy(endpoint);
+              sawProviderProbeError = true;
+              this.logger.warn(`provider probe failed (${errorName(error)}); rotating endpoint`);
+              continue;
+            }
             if (error instanceof XraySessionError) {
               // Local core failure, not an endpoint verdict: rotate without poisoning health.
               this.logger.warn(`provider session failed (${errorName(error)}); rotating endpoint`);
@@ -226,6 +234,7 @@ export class ProviderScanService {
           }
           if (session.delay === null) {
             this.logger.warn('provider chain returned no target sample; rotating endpoint');
+            await this.markEndpointUnhealthy(endpoint);
             sawNoSample = true;
             continue;
           }
@@ -236,7 +245,7 @@ export class ProviderScanService {
           break;
         }
         if (!reachable && failureCode === null) {
-          failureCode = sawNoSample ? 'target_unreachable' : 'provider_dial_failed';
+          failureCode = sawNoSample && !sawProviderProbeError ? 'target_unreachable' : 'provider_dial_failed';
         }
       }
 
@@ -366,7 +375,10 @@ export class ProviderScanService {
             await this.serviceCheckService.checkServiceProfile(urls, proxy as any, timeoutMs, signal),
           );
         } catch (error) {
-          if (isAbortError(error) || error instanceof XraySessionError) throw error;
+          if (isAbortError(error)) throw error;
+          if (error instanceof XraySessionError) {
+            throw new ProviderProbeError('service probe failed');
+          }
           outcomes.set(service.id, {
             reachable: false,
             latencyMs: 0,

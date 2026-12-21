@@ -1,7 +1,8 @@
 import { Protocol } from '../profiles/profile.entity';
 import { SubscriptionStatus } from '../subscriptions/subscription.entity';
 import { computeProviderFingerprint } from '../provider-proxies/provider-fingerprint';
-import { XraySessionError } from './xray-delay.service';
+import { resetProviderEndpointCursors } from '../provider-proxies/provider-endpoint-selector';
+import { ProviderProbeError, XraySessionError } from './xray-delay.service';
 import { ScanAbortError } from './scan-abort';
 import { PROVIDER_SCAN_MAX_PAIRS, ProviderScanService } from './provider-scan.service';
 
@@ -58,6 +59,7 @@ function settingsFixture() {
 }
 
 function createHarness(overrides: any = {}) {
+  resetProviderEndpointCursors();
   const providers = overrides.providers ?? [providerFixture()];
   const endpoints = overrides.endpoints ?? [endpointFixture()];
   const profiles = overrides.profiles ?? [profileFixture()];
@@ -188,6 +190,31 @@ describe('ProviderScanService', () => {
     expect(row.reachable).toBe(true);
   });
 
+  it('provider probe failure marks endpoint unhealthy and rotates', async () => {
+    const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
+    h.xrayDelay.probeDelay.mockImplementationOnce(() => Promise.reject(new ProviderProbeError('dial tcp 127.0.0.1:1080')));
+    h.xrayDelay.probeDelay.mockResolvedValue(42);
+
+    const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
+
+    expect(results[0].reachable).toBe(true);
+    expect(h.endpoints[0].lastCheckOk).toBe(false);
+    expect(h.endpoints[0].lastCheckedAt).toBeInstanceOf(Date);
+    expect(h.endpoints[1].lastCheckOk).toBe(true);
+  });
+
+  it('all candidates failing provider probe -> provider_dial_failed and unhealthy endpoints', async () => {
+    const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
+    h.xrayDelay.probeDelay.mockRejectedValue(new ProviderProbeError('dial tcp 127.0.0.1:1080'));
+
+    const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
+
+    expect(results[0].reachable).toBe(false);
+    expect(results[0].failureCode).toBe('provider_dial_failed');
+    expect(h.endpoints.every((e: any) => e.lastCheckOk === false)).toBe(true);
+    expect(h.endpointRepo.save).toHaveBeenCalledTimes(2);
+  });
+
   it('all candidates failing -> provider_dial_failed, no service checks, no health poisoning', async () => {
     const h = createHarness({ endpoints: [endpointFixture('e-1'), endpointFixture('e-2')] });
     h.xrayDelay.probeDelay.mockRejectedValue(new XraySessionError('boom'));
@@ -199,15 +226,15 @@ describe('ProviderScanService', () => {
     expect(h.endpointRepo.save).not.toHaveBeenCalled();
   });
 
-  it('target probeDelay null -> target_unreachable, no service checks, endpoint untouched', async () => {
+  it('target probeDelay null -> target_unreachable, no service checks, endpoint marked unhealthy', async () => {
     const h = createHarness({ endpoints: [endpointFixture('e-1')] });
     h.xrayDelay.probeDelay.mockResolvedValue(null);
     const results = await h.svc.scanAll(settingsFixture(), 1, 1000);
     expect(results[0].reachable).toBe(false);
     expect(results[0].failureCode).toBe('target_unreachable');
     expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
-    expect(h.endpoints[0].lastCheckOk).toBeNull();
-    expect(h.endpointRepo.save).not.toHaveBeenCalled();
+    expect(h.endpoints[0].lastCheckOk).toBe(false);
+    expect(h.endpointRepo.save).toHaveBeenCalledTimes(1);
   });
 
   it('rotates to the next candidate when the chain yields no target sample', async () => {
@@ -218,8 +245,8 @@ describe('ProviderScanService', () => {
     expect(results[0].reachable).toBe(true);
     expect(results[0].latencyMs).toBe(42);
     expect(results[0].failureCode).toBeNull();
-    // The endpoint that produced no sample is not marked unhealthy.
-    expect(h.endpoints[0].lastCheckOk).toBeNull();
+    // No target sample from the chain is an endpoint verdict: mark it unhealthy.
+    expect(h.endpoints[0].lastCheckOk).toBe(false);
     expect(h.endpoints[1].lastCheckOk).toBe(true);
   });
 
@@ -231,7 +258,8 @@ describe('ProviderScanService', () => {
     expect(results[0].reachable).toBe(false);
     expect(results[0].failureCode).toBe('target_unreachable');
     expect(h.serviceCheck.checkServiceProfile).not.toHaveBeenCalled();
-    expect(h.endpointRepo.save).not.toHaveBeenCalled();
+    expect(h.endpointRepo.save).toHaveBeenCalledTimes(2);
+    expect(h.endpoints.every((e: any) => e.lastCheckOk === false)).toBe(true);
   });
 
   it('endpoint with unsupported protocol and no configUri is skipped (config failure)', async () => {

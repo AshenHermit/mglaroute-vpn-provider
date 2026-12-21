@@ -26,6 +26,10 @@ export function isEndpointEligible(endpoint: ProviderProxyEndpoint, now = Date.n
   return now - checkedAt >= UNHEALTHY_COOLDOWN_MS;
 }
 
+export function resetProviderEndpointCursors(): void {
+  cursors.clear();
+}
+
 export const ProviderEndpointSelector = {
   nextCandidates(
     providerId: string,

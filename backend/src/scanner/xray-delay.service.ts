@@ -28,6 +28,15 @@ export class XraySessionError extends Error {
   }
 }
 
+/** Probe through a provider chain failed. This is an endpoint verdict, not a core failure. */
+export class ProviderProbeError extends XraySessionError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProviderProbeError';
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
 @Injectable()
 export class XrayDelayService {
   private readonly logger = new Logger(XrayDelayService.name);
@@ -134,7 +143,7 @@ export class XrayDelayService {
         });
       } catch (error) {
         if (isAbortError(error) || signal?.aborted) throwIfAborted(signal);
-        throw new XraySessionError((error as Error)?.message ?? String(error));
+        throw new ProviderProbeError((error as Error)?.message ?? String(error));
       }
       const after = Date.now();
       if (response.status === 204 || response.status === 200) samples.push(after - before);

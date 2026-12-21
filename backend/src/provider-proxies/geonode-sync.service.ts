@@ -171,7 +171,7 @@ export class GeoNodeSyncService {
   }
 
   private healthFromRow(row: GeoNodeProxyRow): HealthInfo {
-    const lastCheckedAt = row.lastChecked ? new Date(row.lastChecked) : new Date();
+    const lastCheckedAt = this.dateFromRow(row.lastChecked);
     const uptime = this.toNumber(row.upTime ?? row.uptime);
     const responseTime = this.toNumber(row.responseTime);
     return {
@@ -179,6 +179,20 @@ export class GeoNodeSyncService {
       lastCheckOk: uptime > 0 && responseTime > 0,
       healthLatencyMs: responseTime > 0 ? responseTime : null,
     };
+  }
+
+  private dateFromRow(value: unknown): Date {
+    if (value instanceof Date) return value;
+    if (typeof value === 'string' || typeof value === 'number') {
+      const raw = String(value).trim();
+      if (/^\d+(?:\.\d+)?$/.test(raw)) {
+        const numeric = Number(raw);
+        return new Date(numeric < 1e12 ? numeric * 1000 : numeric);
+      }
+      const parsed = new Date(raw);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
   }
 
   private toNumber(value: unknown): number {
