@@ -62,13 +62,22 @@ describe('UpdateSettingsDto', () => {
     );
   });
 
-  it('accepts spysOneEnabled and spysOneCountries', async () => {
+  it('accepts spysOneEnabled, spysOneCountries and spysOneXpp', async () => {
     const dto = plainToInstance(UpdateSettingsDto, {
       spysOneEnabled: true,
       spysOneCountries: 'RU,US,DE',
+      spysOneXpp: 2,
     });
     const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
     expect(errors).toHaveLength(0);
+  });
+
+  it('rejects spysOneXpp outside 0..5 or non-integer', async () => {
+    for (const value of [-1, 6, 1.5]) {
+      const dto = plainToInstance(UpdateSettingsDto, { spysOneXpp: value });
+      const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+      expect(errors.some((error) => error.property === 'spysOneXpp')).toBe(true);
+    }
   });
 
   it('accepts empty spysOneCountries and rejects invalid country codes', async () => {

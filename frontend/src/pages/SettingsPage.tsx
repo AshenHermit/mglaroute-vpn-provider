@@ -25,6 +25,7 @@ interface ScannerSettings {
   providerResultExpirationSeconds: number;
   spysOneEnabled: boolean;
   spysOneCountries: string;
+  spysOneXpp: number;
   scanTimeoutSeconds: number;
   maxProfilesPerScan: number;
   enabled: boolean;
@@ -75,6 +76,7 @@ type SettingsForm = {
   providerResultExpirationSeconds: number;
   spysOneEnabled: boolean;
   spysOneCountries: string;
+  spysOneXpp: number;
   scanTimeoutSeconds: number;
   maxProfilesPerScan: number;
   enabled: boolean;
@@ -104,6 +106,7 @@ export function SettingsPage() {
     providerResultExpirationSeconds: 900,
     spysOneEnabled: false,
     spysOneCountries: 'RU',
+    spysOneXpp: 0,
     scanTimeoutSeconds: 1800,
     maxProfilesPerScan: 500,
     enabled: true,
@@ -143,6 +146,7 @@ export function SettingsPage() {
         providerResultExpirationSeconds: Number(settingsData.providerResultExpirationSeconds) || 900,
         spysOneEnabled: settingsData.spysOneEnabled === true,
         spysOneCountries: settingsData.spysOneCountries ?? 'RU',
+        spysOneXpp: Number(settingsData.spysOneXpp) || 0,
         scanTimeoutSeconds: Number(settingsData.scanTimeoutSeconds) || 1800,
         maxProfilesPerScan: Number(settingsData.maxProfilesPerScan) || 500,
         enabled: settingsData.enabled,
@@ -452,6 +456,23 @@ export function SettingsPage() {
                 </p>
               </div>
 
+              <div className="space-y-2">
+                <Label htmlFor="spysOneXpp">spys.one rows per country (xpp)</Label>
+                <Input
+                  id="spysOneXpp"
+                  type="number"
+                  min="0"
+                  max="5"
+                  step="1"
+                  value={formData.spysOneXpp}
+                  onChange={(e) => setFormData({ ...formData, spysOneXpp: Number(e.target.value) })}
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  0 = 30 rows, 1 = 100, 2 = 200, 3 = 300, 4 = 400, 5 = 500. Higher values time out more often (30s fetch timeout).
+                </p>
+              </div>
+
               <div className="flex items-center gap-2">
                 <Switch
                   id="enabled"
@@ -596,6 +617,7 @@ export function SettingsPage() {
             <strong>providerResultExpirationSeconds:</strong> Freshness cutoff for provider-scoped results (min 60).<br />
             <strong>spysOneEnabled:</strong> Enable spys.one HTML proxy source alongside GeoNode.<br />
             <strong>spysOneCountries:</strong> Comma-separated 2-letter countries fetched from spys.one (e.g. RU,DE).<br />
+            <strong>spysOneXpp:</strong> spys.one page size code 0..5 (30..500 rows per country, 30 by default).<br />
             <strong>scanTimeoutSeconds:</strong> Hard timeout for the whole scan (60-86400).<br />
             <strong>maxProfilesPerScan:</strong> Server slice checked per run; the cursor persists between runs (1-10000).<br />
             <strong>enabled:</strong> Enable/disable automatic scanning.

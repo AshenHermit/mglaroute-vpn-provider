@@ -56,6 +56,9 @@ export class ScannerSettings {
   @Column({ type: 'varchar', default: 'RU' })
   spysOneCountries: string;
 
+  @Column({ default: 0 })
+  spysOneXpp: number;
+
   @Column({ default: 1800 })
   scanTimeoutSeconds: number;
 

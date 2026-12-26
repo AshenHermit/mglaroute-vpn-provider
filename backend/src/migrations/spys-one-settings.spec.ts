@@ -23,8 +23,10 @@ describe('SpysOneSettings migration', () => {
     const sql = queries.join('\n');
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS "spysOneEnabled"');
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS "spysOneCountries"');
+    expect(sql).toContain('ADD COLUMN IF NOT EXISTS "spysOneXpp"');
     expect(sql).toContain("DEFAULT false");
     expect(sql).toContain("DEFAULT 'RU'");
+    expect(sql).toContain('DEFAULT 0');
   });
 
   it('down removes only spys.one settings columns', async () => {
@@ -36,6 +38,7 @@ describe('SpysOneSettings migration', () => {
     const sql = queries.join('\n');
     expect(sql).toContain('DROP COLUMN IF EXISTS "spysOneEnabled"');
     expect(sql).toContain('DROP COLUMN IF EXISTS "spysOneCountries"');
+    expect(sql).toContain('DROP COLUMN IF EXISTS "spysOneXpp"');
     expect(sql.toUpperCase()).not.toContain('DROP TABLE');
   });
 });

@@ -100,13 +100,15 @@ export class SpysOneSyncService {
       .map((code) => code.trim().toUpperCase())
       .filter((code) => /^[A-Z]{2}$/.test(code));
 
+    const rawXpp = Number(settings.spysOneXpp ?? 0);
+    const xpp = Number.isInteger(rawXpp) && rawXpp >= 0 && rawXpp <= 5 ? rawXpp : 0;
     const rows: SpysOneProxyRow[] = [];
     let skippedUnsupported = 0;
     let skippedInvalid = 0;
     for (const country of countries) {
       let html: string | null;
       try {
-        html = await this.client.fetchHtml(country);
+        html = await this.client.fetchHtml(country, xpp);
       } catch (err) {
         this.logger.error(
           `spys.one fetch failed for ${country}: ${err instanceof Error ? err.message : String(err)}`,

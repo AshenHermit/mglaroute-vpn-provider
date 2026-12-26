@@ -239,6 +239,24 @@ describe('SpysOneSyncService', () => {
     expect(result).toEqual({ providers: 1, endpoints: 2, skippedUnsupported: 2, skippedInvalid: 5 });
   });
 
+  it('passes configured spysOneXpp to fetchHtml', async () => {
+    const h = harness({ settings: { spysOneCountries: 'RU', spysOneXpp: 2 } });
+    h.parser.parse.mockReturnValue(parseRows([row()]));
+
+    await h.service.syncAll();
+
+    expect(h.client.fetchHtml).toHaveBeenCalledWith('RU', 2);
+  });
+
+  it('defaults spysOneXpp to 0 when missing or out of range', async () => {
+    const h = harness({ settings: { spysOneCountries: 'RU', spysOneXpp: 99 } });
+    h.parser.parse.mockReturnValue(parseRows([row()]));
+
+    await h.service.syncAll();
+
+    expect(h.client.fetchHtml).toHaveBeenCalledWith('RU', 0);
+  });
+
   it('handles null fetchHtml without aborting other countries', async () => {
     const h = harness({ settings: { spysOneCountries: 'RU,DE' } });
     h.client.fetchHtml

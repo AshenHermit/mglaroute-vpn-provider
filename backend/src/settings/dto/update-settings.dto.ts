@@ -90,6 +90,13 @@ export class UpdateSettingsDto {
   })
   spysOneCountries?: string;
 
+  @ApiPropertyOptional({ default: 0, minimum: 0, maximum: 5 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5)
+  spysOneXpp?: number;
+
   @ApiPropertyOptional({ default: 1800 })
   @IsOptional()
   @IsInt()
