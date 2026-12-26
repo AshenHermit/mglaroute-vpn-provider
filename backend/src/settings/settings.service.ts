@@ -29,6 +29,8 @@ export class SettingsService implements OnModuleInit {
         serviceSuccessStatusCodes: '',
         geonodeSyncIntervalSeconds: 3600,
         providerResultExpirationSeconds: 900,
+        spysOneEnabled: false,
+        spysOneCountries: 'RU',
         scanTimeoutSeconds: 1800,
         maxProfilesPerScan: 500,
       });

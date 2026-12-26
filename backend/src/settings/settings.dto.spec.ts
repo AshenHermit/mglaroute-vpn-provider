@@ -61,4 +61,22 @@ describe('UpdateSettingsDto', () => {
       expect.arrayContaining(['scanTimeoutSeconds', 'maxProfilesPerScan']),
     );
   });
+
+  it('accepts spysOneEnabled and spysOneCountries', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, {
+      spysOneEnabled: true,
+      spysOneCountries: 'RU,US,DE',
+    });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors).toHaveLength(0);
+  });
+
+  it('accepts empty spysOneCountries and rejects invalid country codes', async () => {
+    const empty = plainToInstance(UpdateSettingsDto, { spysOneCountries: '' });
+    expect(await validate(empty, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
+
+    const invalid = plainToInstance(UpdateSettingsDto, { spysOneCountries: 'RU,usa,123' });
+    const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.some((error) => error.property === 'spysOneCountries')).toBe(true);
+  });
 });

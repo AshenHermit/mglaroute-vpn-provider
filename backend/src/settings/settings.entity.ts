@@ -50,6 +50,12 @@ export class ScannerSettings {
   @Column({ default: 900 })
   providerResultExpirationSeconds: number;
 
+  @Column({ default: false })
+  spysOneEnabled: boolean;
+
+  @Column({ type: 'varchar', default: 'RU' })
+  spysOneCountries: string;
+
   @Column({ default: 1800 })
   scanTimeoutSeconds: number;
 
