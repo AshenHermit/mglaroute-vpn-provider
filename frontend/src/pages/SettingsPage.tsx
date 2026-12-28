@@ -21,6 +21,9 @@ interface ScannerSettings {
   serviceProbeDeepEnabled: boolean;
   serviceProbeBodyBytes: number;
   serviceSuccessStatusCodes: string;
+  geonodeEnabled: boolean;
+  geonodeCountries: string;
+  geonodeLimit: number;
   geonodeSyncIntervalSeconds: number;
   providerResultExpirationSeconds: number;
   spysOneEnabled: boolean;
@@ -72,6 +75,9 @@ type SettingsForm = {
   serviceProbeDeepEnabled: boolean;
   serviceProbeBodyBytes: number;
   serviceSuccessStatusCodes: string;
+  geonodeEnabled: boolean;
+  geonodeCountries: string;
+  geonodeLimit: number;
   geonodeSyncIntervalSeconds: number;
   providerResultExpirationSeconds: number;
   spysOneEnabled: boolean;
@@ -102,6 +108,9 @@ export function SettingsPage() {
     serviceProbeDeepEnabled: true,
     serviceProbeBodyBytes: 32768,
     serviceSuccessStatusCodes: '',
+    geonodeEnabled: true,
+    geonodeCountries: 'RU',
+    geonodeLimit: 500,
     geonodeSyncIntervalSeconds: 3600,
     providerResultExpirationSeconds: 900,
     spysOneEnabled: false,
@@ -142,6 +151,9 @@ export function SettingsPage() {
         serviceProbeDeepEnabled: settingsData.serviceProbeDeepEnabled !== false,
         serviceProbeBodyBytes: Number(settingsData.serviceProbeBodyBytes) || 0,
         serviceSuccessStatusCodes: settingsData.serviceSuccessStatusCodes ?? '',
+        geonodeEnabled: settingsData.geonodeEnabled !== false,
+        geonodeCountries: settingsData.geonodeCountries ?? 'RU',
+        geonodeLimit: Number(settingsData.geonodeLimit) || 500,
         geonodeSyncIntervalSeconds: Number(settingsData.geonodeSyncIntervalSeconds) || 3600,
         providerResultExpirationSeconds: Number(settingsData.providerResultExpirationSeconds) || 900,
         spysOneEnabled: settingsData.spysOneEnabled === true,
@@ -400,7 +412,7 @@ export function SettingsPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="geonodeSyncIntervalSeconds">Provider sync interval (seconds)</Label>
+                <Label htmlFor="geonodeSyncIntervalSeconds">Proxy source sync interval (seconds)</Label>
                 <Input
                   id="geonodeSyncIntervalSeconds"
                   type="number"
@@ -429,20 +441,69 @@ export function SettingsPage() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="spysOneEnabled"
-                  checked={formData.spysOneEnabled}
-                  onCheckedChange={(checked) => setFormData({ ...formData, spysOneEnabled: checked })}
-                  disabled={saving}
-                />
-                <Label htmlFor="spysOneEnabled" className="mb-0">
-                  spys.one provider source enabled
-                </Label>
+              <div className="rounded-md border p-4 space-y-4">
+                <h3 className="text-sm font-semibold">GeoNode source</h3>
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="geonodeEnabled"
+                    checked={formData.geonodeEnabled}
+                    onCheckedChange={(checked) => setFormData({ ...formData, geonodeEnabled: checked })}
+                    disabled={saving}
+                  />
+                  <Label htmlFor="geonodeEnabled" className="mb-0">
+                    GeoNode provider source enabled
+                  </Label>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="geonodeCountries">GeoNode countries</Label>
+                  <Input
+                    id="geonodeCountries"
+                    type="text"
+                    placeholder="RU,DE,US"
+                    value={formData.geonodeCountries}
+                    onChange={(e) => setFormData({ ...formData, geonodeCountries: e.target.value.toUpperCase() })}
+                    disabled={saving}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Comma-separated 2-letter uppercase country codes. Empty fetches all countries.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="geonodeLimit">GeoNode rows per country</Label>
+                  <Input
+                    id="geonodeLimit"
+                    type="number"
+                    min="1"
+                    max="500"
+                    step="1"
+                    value={formData.geonodeLimit}
+                    onChange={(e) => setFormData({ ...formData, geonodeLimit: Number(e.target.value) })}
+                    disabled={saving}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    GeoNode API page limit, 1..500 (default 500).
+                  </p>
+                </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="spysOneCountries">spys.one countries</Label>
+              <div className="rounded-md border p-4 space-y-4">
+                <h3 className="text-sm font-semibold">spys.one source</h3>
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="spysOneEnabled"
+                    checked={formData.spysOneEnabled}
+                    onCheckedChange={(checked) => setFormData({ ...formData, spysOneEnabled: checked })}
+                    disabled={saving}
+                  />
+                  <Label htmlFor="spysOneEnabled" className="mb-0">
+                    spys.one provider source enabled
+                  </Label>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="spysOneCountries">spys.one countries</Label>
                 <Input
                   id="spysOneCountries"
                   type="text"
@@ -471,6 +532,7 @@ export function SettingsPage() {
                 <p className="text-xs text-muted-foreground">
                   0 = 30 rows, 1 = 100, 2 = 200, 3 = 300, 4 = 400, 5 = 500. Higher values time out more often (30s fetch timeout).
                 </p>
+              </div>
               </div>
 
               <div className="flex items-center gap-2">
@@ -613,9 +675,12 @@ export function SettingsPage() {
             <strong>serviceProbeDeepEnabled:</strong> Read response bodies for service checks by default.<br />
             <strong>serviceProbeBodyBytes:</strong> Default minimum response body bytes (0-1048576).<br />
             <strong>serviceSuccessStatusCodes:</strong> Default accepted status codes; empty = any 2xx.<br />
-            <strong>geonodeSyncIntervalSeconds:</strong> Minimum interval between automatic provider syncs (GeoNode + spys.one, min 60).<br />
+            <strong>geonodeSyncIntervalSeconds:</strong> Minimum interval between automatic proxy source syncs (GeoNode + spys.one, min 60).<br />
             <strong>providerResultExpirationSeconds:</strong> Freshness cutoff for provider-scoped results (min 60).<br />
-            <strong>spysOneEnabled:</strong> Enable spys.one HTML proxy source alongside GeoNode.<br />
+            <strong>geonodeEnabled:</strong> Enable proxylist.geonode.com proxy source (default true).<br />
+            <strong>geonodeCountries:</strong> Comma-separated 2-letter countries fetched from GeoNode (e.g. RU,DE); empty = all countries.<br />
+            <strong>geonodeLimit:</strong> GeoNode API page limit, 1..500 (default 500).<br />
+            <strong>spysOneEnabled:</strong> Enable spys.one HTML proxy source (default false).<br />
             <strong>spysOneCountries:</strong> Comma-separated 2-letter countries fetched from spys.one (e.g. RU,DE).<br />
             <strong>spysOneXpp:</strong> spys.one page size code 0..5 (30..500 rows per country, 30 by default).<br />
             <strong>scanTimeoutSeconds:</strong> Hard timeout for the whole scan (60-86400).<br />

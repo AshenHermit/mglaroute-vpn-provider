@@ -67,14 +67,30 @@ function harness() {
       .fn()
       .mockResolvedValue({ endpoints: 0, skippedUnsupported: 0, skippedInvalid: 0 }),
   };
+  const settingsService = {
+    getSettings: jest.fn().mockResolvedValue({
+      geonodeEnabled: true,
+      spysOneEnabled: true,
+      geonodeCountries: 'RU',
+      geonodeLimit: 500,
+    }),
+  };
   const service = new ProvidersService(
     providerRepo as any,
     endpointRepo as any,
     new ParserService(),
     geoNodeSyncService as any,
     spysOneSyncService as any,
+    settingsService as any,
   );
-  return { service, providerRepo, endpointRepo, geoNodeSyncService, spysOneSyncService };
+  return {
+    service,
+    providerRepo,
+    endpointRepo,
+    geoNodeSyncService,
+    spysOneSyncService,
+    settingsService,
+  };
 }
 
 function uniqueViolation() {
@@ -382,5 +398,64 @@ describe('ProvidersService', () => {
       skippedUnsupported: 1,
       skippedInvalid: 2,
     });
+  });
+
+  it('syncAll skips GeoNode when geonodeEnabled is false', async () => {
+    const { service, geoNodeSyncService, spysOneSyncService, settingsService } = harness();
+    settingsService.getSettings.mockResolvedValue({ geonodeEnabled: false, spysOneEnabled: true });
+    spysOneSyncService.syncAll.mockResolvedValue({
+      providers: 1,
+      endpoints: 2,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+
+    await expect(service.syncAll()).resolves.toEqual({
+      providers: 1,
+      endpoints: 2,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+    expect(geoNodeSyncService.syncAll).not.toHaveBeenCalled();
+    expect(spysOneSyncService.syncAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('syncAll and syncProvider skip all sources when both are disabled', async () => {
+    const { service, geoNodeSyncService, spysOneSyncService, settingsService } = harness();
+    settingsService.getSettings.mockResolvedValue({ geonodeEnabled: false, spysOneEnabled: false });
+
+    await expect(service.syncAll()).resolves.toEqual({
+      providers: 0,
+      endpoints: 0,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+    await expect(service.syncProvider(PROVIDER_ID)).resolves.toEqual({
+      endpoints: 0,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+    expect(geoNodeSyncService.syncAll).not.toHaveBeenCalled();
+    expect(geoNodeSyncService.syncProvider).not.toHaveBeenCalled();
+    expect(spysOneSyncService.syncAll).not.toHaveBeenCalled();
+    expect(spysOneSyncService.syncProvider).not.toHaveBeenCalled();
+  });
+
+  it('syncProvider skips spys.one when spysOneEnabled is false', async () => {
+    const { service, geoNodeSyncService, spysOneSyncService, settingsService } = harness();
+    settingsService.getSettings.mockResolvedValue({ geonodeEnabled: true, spysOneEnabled: false });
+    geoNodeSyncService.syncProvider.mockResolvedValue({ endpoints: 3, skippedSocks4: 0 });
+
+    await expect(service.syncProvider(PROVIDER_ID)).resolves.toEqual({
+      endpoints: 3,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+    expect(geoNodeSyncService.syncProvider).toHaveBeenCalledTimes(1);
+    expect(spysOneSyncService.syncProvider).not.toHaveBeenCalled();
   });
 });

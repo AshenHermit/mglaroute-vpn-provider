@@ -44,6 +44,15 @@ export class ScannerSettings {
   @Column({ type: 'varchar', default: '' })
   serviceSuccessStatusCodes: string;
 
+  @Column({ default: true })
+  geonodeEnabled: boolean;
+
+  @Column({ type: 'varchar', default: 'RU' })
+  geonodeCountries: string;
+
+  @Column({ default: 500 })
+  geonodeLimit: number;
+
   @Column({ default: 3600 })
   geonodeSyncIntervalSeconds: number;
 

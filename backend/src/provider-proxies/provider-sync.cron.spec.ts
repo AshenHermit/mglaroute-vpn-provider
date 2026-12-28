@@ -82,4 +82,18 @@ describe('ProviderSyncCronService', () => {
     await h.service.handleCron();
     expect(h.spysOneSyncAll).toHaveBeenCalledTimes(1);
   });
+
+  it('skips GeoNode sync when geonodeEnabled is false', async () => {
+    const h = harness({ geonodeEnabled: false, spysOneEnabled: true });
+    await h.service.handleCron();
+    expect(h.geoNodeSyncAll).not.toHaveBeenCalled();
+    expect(h.spysOneSyncAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips all sync services when both sources are disabled', async () => {
+    const h = harness({ geonodeEnabled: false, spysOneEnabled: false });
+    await h.service.handleCron();
+    expect(h.geoNodeSyncAll).not.toHaveBeenCalled();
+    expect(h.spysOneSyncAll).not.toHaveBeenCalled();
+  });
 });
