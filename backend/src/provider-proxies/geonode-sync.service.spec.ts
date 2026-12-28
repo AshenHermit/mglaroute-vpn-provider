@@ -29,7 +29,13 @@ function geoRow(overrides: Partial<GeoNodeRow> = {}): GeoNodeRow {
   };
 }
 
-function harness(options: { providers?: any[]; endpoints?: any[] } = {}) {
+function harness(
+  options: {
+    providers?: any[];
+    endpoints?: any[];
+    settings?: Record<string, any>;
+  } = {},
+) {
   const providers = options.providers ?? [];
   const endpoints = options.endpoints ?? [];
 
@@ -70,8 +76,19 @@ function harness(options: { providers?: any[]; endpoints?: any[] } = {}) {
     save: jest.fn(async (value: any) => value),
   };
 
-  const service = new GeoNodeSyncService(providersRepo as any, endpointsRepo as any);
-  return { service, providersRepo, endpointsRepo, providers, endpoints };
+  const settingsService = {
+    getSettings: jest.fn().mockResolvedValue({
+      geonodeCountries: 'RU',
+      geonodeLimit: 500,
+      ...options.settings,
+    }),
+  };
+  const service = new GeoNodeSyncService(
+    providersRepo as any,
+    endpointsRepo as any,
+    settingsService as any,
+  );
+  return { service, providersRepo, endpointsRepo, providers, endpoints, settingsService };
 }
 
 function mockGeoNode(rows: GeoNodeRow[]) {
@@ -276,5 +293,50 @@ describe('GeoNodeSyncService', () => {
     expect(result).toEqual({ endpoints: 1, skippedSocks4: 0 });
     expect(h.providersRepo.create).not.toHaveBeenCalled();
     expect(h.endpointsRepo.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds GeoNode URL from geonodeCountries and geonodeLimit', async () => {
+    const h = harness({ settings: { geonodeCountries: 'RU,DE', geonodeLimit: 200 } });
+    mockGeoNode([]);
+
+    await h.service.syncAll();
+
+    expect(axiosModule.default.get).toHaveBeenCalledTimes(2);
+    expect(axiosModule.default.get).toHaveBeenNthCalledWith(
+      1,
+      'https://proxylist.geonode.com/api/proxy-list?country=RU&page=1&limit=200&sort_by=responseTime&sort_type=asc',
+      { proxy: false, timeout: 10000 },
+    );
+    expect(axiosModule.default.get).toHaveBeenNthCalledWith(
+      2,
+      'https://proxylist.geonode.com/api/proxy-list?country=DE&page=1&limit=200&sort_by=responseTime&sort_type=asc',
+      { proxy: false, timeout: 10000 },
+    );
+  });
+
+  it('omits country parameter when geonodeCountries is empty', async () => {
+    const h = harness({ settings: { geonodeCountries: '' } });
+    mockGeoNode([]);
+
+    await h.service.syncAll();
+
+    expect(axiosModule.default.get).toHaveBeenCalledTimes(1);
+    expect(axiosModule.default.get).toHaveBeenCalledWith(
+      'https://proxylist.geonode.com/api/proxy-list?page=1&limit=500&sort_by=responseTime&sort_type=asc',
+      { proxy: false, timeout: 10000 },
+    );
+  });
+
+  it('continues other countries when one GeoNode request fails', async () => {
+    const h = harness({ settings: { geonodeCountries: 'RU,DE' } });
+    const get = jest
+      .spyOn(axiosModule.default, 'get')
+      .mockRejectedValueOnce(new Error('ru failed'))
+      .mockResolvedValueOnce({ data: { data: [geoRow({ ip: '5.5.5.5', port: '1080', protocols: ['socks5'] })] } });
+
+    const result = await h.service.syncAll();
+
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({ providers: 1, endpoints: 1, skippedSocks4: 0 });
   });
 });

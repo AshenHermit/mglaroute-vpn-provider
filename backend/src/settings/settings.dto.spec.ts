@@ -88,4 +88,34 @@ describe('UpdateSettingsDto', () => {
     const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
     expect(errors.some((error) => error.property === 'spysOneCountries')).toBe(true);
   });
+
+  it('accepts GeoNode source selection settings', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, {
+      geonodeEnabled: false,
+      geonodeCountries: 'RU,DE',
+      geonodeLimit: 200,
+    });
+    expect(await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
+
+    const empty = plainToInstance(UpdateSettingsDto, { geonodeCountries: '', geonodeLimit: 1 });
+    expect(await validate(empty, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
+  });
+
+  it('rejects invalid geonodeCountries and out-of-range geonodeLimit', async () => {
+    const invalid = plainToInstance(UpdateSettingsDto, {
+      geonodeCountries: 'ru,123',
+      geonodeLimit: 501,
+    });
+    const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.map((error) => error.property)).toEqual(
+      expect.arrayContaining(['geonodeCountries', 'geonodeLimit']),
+    );
+
+    const zero = plainToInstance(UpdateSettingsDto, { geonodeLimit: 0 });
+    expect(
+      (await validate(zero, { whitelist: true, forbidNonWhitelisted: true })).some(
+        (error) => error.property === 'geonodeLimit',
+      ),
+    ).toBe(true);
+  });
 });

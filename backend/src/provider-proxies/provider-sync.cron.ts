@@ -26,12 +26,14 @@ export class ProviderSyncCronService {
     if (this.lastSyncAt !== undefined && now - this.lastSyncAt < intervalMs) return;
     this.inFlight = true;
     try {
-      try {
-        await this.geoNodeSync.syncAll();
-      } catch (err) {
-        this.logger.error(
-          `GeoNode sync failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+      if (settings?.geonodeEnabled !== false) {
+        try {
+          await this.geoNodeSync.syncAll();
+        } catch (err) {
+          this.logger.error(
+            `GeoNode sync failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
       if (settings?.spysOneEnabled) {
         try {

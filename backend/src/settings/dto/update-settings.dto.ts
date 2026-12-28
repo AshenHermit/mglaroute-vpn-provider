@@ -65,6 +65,26 @@ export class UpdateSettingsDto {
   @IsString()
   serviceSuccessStatusCodes?: string;
 
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  geonodeEnabled?: boolean;
+
+  @ApiPropertyOptional({ default: 'RU' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^([A-Z]{2}(,[A-Z]{2})*)?$/, {
+    message: 'geonodeCountries must be comma-separated uppercase ISO-2 codes',
+  })
+  geonodeCountries?: string;
+
+  @ApiPropertyOptional({ default: 500, minimum: 1, maximum: 500 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  geonodeLimit?: number;
+
   @ApiPropertyOptional({ default: 3600 })
   @IsOptional()
   @IsInt()

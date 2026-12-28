@@ -14,6 +14,7 @@ import { CreateProviderDto } from './dto/create-provider.dto';
 import { UpdateProviderDto } from './dto/update-provider.dto';
 import { CreateProviderEndpointDto } from './dto/create-provider-endpoint.dto';
 import { UpdateProviderEndpointDto } from './dto/update-provider-endpoint.dto';
+import { SettingsService } from '../settings/settings.service';
 import { GeoNodeSyncService } from './geonode-sync.service';
 import { SpysOneSyncService } from './spys-one-sync.service';
 
@@ -62,6 +63,7 @@ export class ProvidersService {
     private parserService: ParserService,
     private geoNodeSyncService: GeoNodeSyncService,
     private spysOneSyncService: SpysOneSyncService,
+    private settingsService: SettingsService,
   ) {}
 
   async list(enabledOnly = false): Promise<ProviderProxy[]> {
@@ -102,26 +104,31 @@ export class ProvidersService {
       skippedUnsupported: 0,
       skippedInvalid: 0,
     };
-    try {
-      const geo = await this.geoNodeSyncService.syncAll();
-      combined.providers += geo.providers;
-      combined.endpoints += geo.endpoints;
-      combined.skippedSocks4 += geo.skippedSocks4;
-    } catch (err) {
-      this.logger.error(
-        `GeoNode sync failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    const settings = await this.settingsService.getSettings();
+    if (settings?.geonodeEnabled !== false) {
+      try {
+        const geo = await this.geoNodeSyncService.syncAll();
+        combined.providers += geo.providers;
+        combined.endpoints += geo.endpoints;
+        combined.skippedSocks4 += geo.skippedSocks4;
+      } catch (err) {
+        this.logger.error(
+          `GeoNode sync failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-    try {
-      const spys = await this.spysOneSyncService.syncAll();
-      combined.providers += spys.providers;
-      combined.endpoints += spys.endpoints;
-      combined.skippedUnsupported += spys.skippedUnsupported;
-      combined.skippedInvalid += spys.skippedInvalid;
-    } catch (err) {
-      this.logger.error(
-        `spys.one sync failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    if (settings?.spysOneEnabled) {
+      try {
+        const spys = await this.spysOneSyncService.syncAll();
+        combined.providers += spys.providers;
+        combined.endpoints += spys.endpoints;
+        combined.skippedUnsupported += spys.skippedUnsupported;
+        combined.skippedInvalid += spys.skippedInvalid;
+      } catch (err) {
+        this.logger.error(
+          `spys.one sync failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
     return combined;
   }
@@ -135,24 +142,29 @@ export class ProvidersService {
       skippedUnsupported: 0,
       skippedInvalid: 0,
     };
-    try {
-      const geo = await this.geoNodeSyncService.syncProvider(provider);
-      combined.endpoints += geo.endpoints;
-      combined.skippedSocks4 += geo.skippedSocks4;
-    } catch (err) {
-      this.logger.error(
-        `GeoNode provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    const settings = await this.settingsService.getSettings();
+    if (settings?.geonodeEnabled !== false) {
+      try {
+        const geo = await this.geoNodeSyncService.syncProvider(provider);
+        combined.endpoints += geo.endpoints;
+        combined.skippedSocks4 += geo.skippedSocks4;
+      } catch (err) {
+        this.logger.error(
+          `GeoNode provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-    try {
-      const spys = await this.spysOneSyncService.syncProvider(provider);
-      combined.endpoints += spys.endpoints;
-      combined.skippedUnsupported += spys.skippedUnsupported;
-      combined.skippedInvalid += spys.skippedInvalid;
-    } catch (err) {
-      this.logger.error(
-        `spys.one provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+    if (settings?.spysOneEnabled) {
+      try {
+        const spys = await this.spysOneSyncService.syncProvider(provider);
+        combined.endpoints += spys.endpoints;
+        combined.skippedUnsupported += spys.skippedUnsupported;
+        combined.skippedInvalid += spys.skippedInvalid;
+      } catch (err) {
+        this.logger.error(
+          `spys.one provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
     return combined;
   }

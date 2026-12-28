@@ -2,11 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { SettingsService } from '../settings/settings.service';
 import { ProviderProxy } from './provider.entity';
 import { ProviderProxyEndpoint, ProviderEndpointProtocol } from './provider-endpoint.entity';
 
+export const GEONODE_BASE_URL = 'https://proxylist.geonode.com/api/proxy-list';
 export const GEONODE_URL =
-  'https://proxylist.geonode.com/api/proxy-list?country=RU&page=1&limit=500&sort_by=responseTime&sort_type=asc';
+  `${GEONODE_BASE_URL}?country=RU&page=1&limit=500&sort_by=responseTime&sort_type=asc`;
 
 const PLAIN_PROTOCOLS: ProviderEndpointProtocol[] = ['socks5', 'http', 'https'];
 
@@ -63,6 +65,7 @@ export class GeoNodeSyncService {
     private readonly providersRepository: Repository<ProviderProxy>,
     @InjectRepository(ProviderProxyEndpoint)
     private readonly endpointsRepository: Repository<ProviderProxyEndpoint>,
+    private readonly settingsService: SettingsService,
   ) {}
 
   async syncAll(): Promise<GeoNodeSyncResult> {
@@ -201,18 +204,42 @@ export class GeoNodeSyncService {
     return Number.isFinite(n) ? n : 0;
   }
 
+  static buildUrl(countries: string, limit: number): string {
+    const safeLimit = Number.isInteger(limit) && limit >= 1 && limit <= 500 ? limit : 500;
+    const params = new URLSearchParams();
+    if (countries) params.set('country', countries);
+    params.set('page', '1');
+    params.set('limit', String(safeLimit));
+    params.set('sort_by', 'responseTime');
+    params.set('sort_type', 'asc');
+    return `${GEONODE_BASE_URL}?${params.toString()}`;
+  }
+
   private async fetchProxyList(): Promise<GeoNodeProxyRow[]> {
-    try {
-      const response = await axios.get(GEONODE_URL, { proxy: false, timeout: 10000 });
-      const payload = response.data as GeoNodeProxyRow[] | { data?: GeoNodeProxyRow[] } | undefined;
-      if (Array.isArray(payload)) return payload;
-      if (Array.isArray(payload?.data)) return payload.data;
-      return [];
-    } catch (err) {
-      this.logger.error(
-        `GeoNode proxy list fetch failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return [];
+    const settings = await this.settingsService.getSettings();
+    const rawCountries = settings?.geonodeCountries ?? 'RU';
+    const countries = (rawCountries ?? '')
+      .split(',')
+      .map((code) => code.trim().toUpperCase())
+      .filter((code) => /^[A-Z]{2}$/.test(code));
+    const limit = Number(settings?.geonodeLimit ?? 500);
+    const urls = countries.length
+      ? countries.map((code) => GeoNodeSyncService.buildUrl(code, limit))
+      : [GeoNodeSyncService.buildUrl('', limit)];
+
+    const rows: GeoNodeProxyRow[] = [];
+    for (const url of urls) {
+      try {
+        const response = await axios.get(url, { proxy: false, timeout: 10000 });
+        const payload = response.data as GeoNodeProxyRow[] | { data?: GeoNodeProxyRow[] } | undefined;
+        if (Array.isArray(payload)) rows.push(...payload);
+        else if (Array.isArray(payload?.data)) rows.push(...payload.data);
+      } catch (err) {
+        this.logger.error(
+          `GeoNode proxy list fetch failed (${url}): ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
+    return rows;
   }
 }
