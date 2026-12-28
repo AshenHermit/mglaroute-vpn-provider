@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -13,11 +14,23 @@ import { CreateProviderDto } from './dto/create-provider.dto';
 import { UpdateProviderDto } from './dto/update-provider.dto';
 import { CreateProviderEndpointDto } from './dto/create-provider-endpoint.dto';
 import { UpdateProviderEndpointDto } from './dto/update-provider-endpoint.dto';
-import {
-  GeoNodeSyncService,
-  GeoNodeSyncProviderResult,
-  GeoNodeSyncResult,
-} from './geonode-sync.service';
+import { GeoNodeSyncService } from './geonode-sync.service';
+import { SpysOneSyncService } from './spys-one-sync.service';
+
+export interface ProviderSyncAllResult {
+  providers: number;
+  endpoints: number;
+  skippedSocks4: number;
+  skippedUnsupported: number;
+  skippedInvalid: number;
+}
+
+export interface ProviderSyncProviderResult {
+  endpoints: number;
+  skippedSocks4: number;
+  skippedUnsupported: number;
+  skippedInvalid: number;
+}
 
 const V2RAY_PROTOCOLS: ProviderEndpointProtocol[] = ['vless', 'vmess', 'trojan', 'ss'];
 const PLAIN_PROTOCOLS: ProviderEndpointProtocol[] = ['socks5', 'http', 'https'];
@@ -39,6 +52,8 @@ function isUniqueViolation(error: unknown): boolean {
 
 @Injectable()
 export class ProvidersService {
+  private readonly logger = new Logger(ProvidersService.name);
+
   constructor(
     @InjectRepository(ProviderProxy)
     private providersRepository: Repository<ProviderProxy>,
@@ -46,6 +61,7 @@ export class ProvidersService {
     private endpointsRepository: Repository<ProviderProxyEndpoint>,
     private parserService: ParserService,
     private geoNodeSyncService: GeoNodeSyncService,
+    private spysOneSyncService: SpysOneSyncService,
   ) {}
 
   async list(enabledOnly = false): Promise<ProviderProxy[]> {
@@ -78,14 +94,67 @@ export class ProvidersService {
     });
   }
 
-  async syncAll(): Promise<GeoNodeSyncResult> {
-    return this.geoNodeSyncService.syncAll();
+  async syncAll(): Promise<ProviderSyncAllResult> {
+    const combined: ProviderSyncAllResult = {
+      providers: 0,
+      endpoints: 0,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    };
+    try {
+      const geo = await this.geoNodeSyncService.syncAll();
+      combined.providers += geo.providers;
+      combined.endpoints += geo.endpoints;
+      combined.skippedSocks4 += geo.skippedSocks4;
+    } catch (err) {
+      this.logger.error(
+        `GeoNode sync failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    try {
+      const spys = await this.spysOneSyncService.syncAll();
+      combined.providers += spys.providers;
+      combined.endpoints += spys.endpoints;
+      combined.skippedUnsupported += spys.skippedUnsupported;
+      combined.skippedInvalid += spys.skippedInvalid;
+    } catch (err) {
+      this.logger.error(
+        `spys.one sync failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return combined;
   }
 
-  async syncProvider(idOrSlug: string): Promise<GeoNodeSyncProviderResult> {
+  async syncProvider(idOrSlug: string): Promise<ProviderSyncProviderResult> {
     const provider = await this.resolve(idOrSlug);
     if (!provider) throw new NotFoundException(`Provider ${idOrSlug} not found`);
-    return this.geoNodeSyncService.syncProvider(provider);
+    const combined: ProviderSyncProviderResult = {
+      endpoints: 0,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    };
+    try {
+      const geo = await this.geoNodeSyncService.syncProvider(provider);
+      combined.endpoints += geo.endpoints;
+      combined.skippedSocks4 += geo.skippedSocks4;
+    } catch (err) {
+      this.logger.error(
+        `GeoNode provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    try {
+      const spys = await this.spysOneSyncService.syncProvider(provider);
+      combined.endpoints += spys.endpoints;
+      combined.skippedUnsupported += spys.skippedUnsupported;
+      combined.skippedInvalid += spys.skippedInvalid;
+    } catch (err) {
+      this.logger.error(
+        `spys.one provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return combined;
   }
 
   async create(dto: CreateProviderDto): Promise<ProviderProxy> {

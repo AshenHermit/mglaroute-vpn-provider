@@ -39,7 +39,7 @@ export class ProvidersController {
   }
 
   @Post('sync')
-  @ApiOperation({ summary: 'Sync all GeoNode providers' })
+  @ApiOperation({ summary: 'Sync all providers from GeoNode and spys.one (when enabled)' })
   syncAll(): Promise<unknown> {
     return this.providersService.syncAll();
   }
@@ -51,7 +51,7 @@ export class ProvidersController {
   }
 
   @Post(':id/refresh')
-  @ApiOperation({ summary: 'Refresh one provider from GeoNode' })
+  @ApiOperation({ summary: 'Refresh one provider from GeoNode and spys.one (when enabled)' })
   syncProvider(@Param('id') id: string): Promise<unknown> {
     return this.providersService.syncProvider(id);
   }

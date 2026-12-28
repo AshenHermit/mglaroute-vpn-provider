@@ -59,13 +59,22 @@ function harness() {
     syncAll: jest.fn().mockResolvedValue({ providers: 0, endpoints: 0, skippedSocks4: 0 }),
     syncProvider: jest.fn().mockResolvedValue({ endpoints: 0, skippedSocks4: 0 }),
   };
+  const spysOneSyncService = {
+    syncAll: jest
+      .fn()
+      .mockResolvedValue({ providers: 0, endpoints: 0, skippedUnsupported: 0, skippedInvalid: 0 }),
+    syncProvider: jest
+      .fn()
+      .mockResolvedValue({ endpoints: 0, skippedUnsupported: 0, skippedInvalid: 0 }),
+  };
   const service = new ProvidersService(
     providerRepo as any,
     endpointRepo as any,
     new ParserService(),
     geoNodeSyncService as any,
+    spysOneSyncService as any,
   );
-  return { service, providerRepo, endpointRepo, geoNodeSyncService };
+  return { service, providerRepo, endpointRepo, geoNodeSyncService, spysOneSyncService };
 }
 
 function uniqueViolation() {
@@ -304,5 +313,74 @@ describe('ProvidersService', () => {
     const { service } = harness();
 
     await expect(service.findOne('missing')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('syncAll combines GeoNode and spys.one results', async () => {
+    const { service, geoNodeSyncService, spysOneSyncService } = harness();
+    geoNodeSyncService.syncAll.mockResolvedValue({ providers: 2, endpoints: 5, skippedSocks4: 1 });
+    spysOneSyncService.syncAll.mockResolvedValue({
+      providers: 3,
+      endpoints: 7,
+      skippedUnsupported: 4,
+      skippedInvalid: 2,
+    });
+
+    await expect(service.syncAll()).resolves.toEqual({
+      providers: 5,
+      endpoints: 12,
+      skippedSocks4: 1,
+      skippedUnsupported: 4,
+      skippedInvalid: 2,
+    });
+  });
+
+  it('syncAll still returns spys.one results when GeoNode sync fails', async () => {
+    const { service, geoNodeSyncService, spysOneSyncService } = harness();
+    geoNodeSyncService.syncAll.mockRejectedValue(new Error('geonode down'));
+    spysOneSyncService.syncAll.mockResolvedValue({
+      providers: 1,
+      endpoints: 2,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+
+    await expect(service.syncAll()).resolves.toEqual({
+      providers: 1,
+      endpoints: 2,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+  });
+
+  it('syncAll still returns GeoNode results when spys.one sync fails', async () => {
+    const { service, geoNodeSyncService, spysOneSyncService } = harness();
+    geoNodeSyncService.syncAll.mockResolvedValue({ providers: 1, endpoints: 2, skippedSocks4: 0 });
+    spysOneSyncService.syncAll.mockRejectedValue(new Error('spys down'));
+
+    await expect(service.syncAll()).resolves.toEqual({
+      providers: 1,
+      endpoints: 2,
+      skippedSocks4: 0,
+      skippedUnsupported: 0,
+      skippedInvalid: 0,
+    });
+  });
+
+  it('syncProvider combines GeoNode and spys.one provider sync results', async () => {
+    const { service, geoNodeSyncService, spysOneSyncService } = harness();
+    geoNodeSyncService.syncProvider.mockResolvedValue({ endpoints: 2, skippedSocks4: 1 });
+    spysOneSyncService.syncProvider.mockResolvedValue({
+      endpoints: 3,
+      skippedUnsupported: 1,
+      skippedInvalid: 2,
+    });
+
+    await expect(service.syncProvider(PROVIDER_ID)).resolves.toEqual({
+      endpoints: 5,
+      skippedSocks4: 1,
+      skippedUnsupported: 1,
+      skippedInvalid: 2,
+    });
   });
 });

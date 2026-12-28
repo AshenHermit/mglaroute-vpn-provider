@@ -61,4 +61,31 @@ describe('UpdateSettingsDto', () => {
       expect.arrayContaining(['scanTimeoutSeconds', 'maxProfilesPerScan']),
     );
   });
+
+  it('accepts spysOneEnabled, spysOneCountries and spysOneXpp', async () => {
+    const dto = plainToInstance(UpdateSettingsDto, {
+      spysOneEnabled: true,
+      spysOneCountries: 'RU,US,DE',
+      spysOneXpp: 2,
+    });
+    const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors).toHaveLength(0);
+  });
+
+  it('rejects spysOneXpp outside 0..5 or non-integer', async () => {
+    for (const value of [-1, 6, 1.5]) {
+      const dto = plainToInstance(UpdateSettingsDto, { spysOneXpp: value });
+      const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+      expect(errors.some((error) => error.property === 'spysOneXpp')).toBe(true);
+    }
+  });
+
+  it('accepts empty spysOneCountries and rejects invalid country codes', async () => {
+    const empty = plainToInstance(UpdateSettingsDto, { spysOneCountries: '' });
+    expect(await validate(empty, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
+
+    const invalid = plainToInstance(UpdateSettingsDto, { spysOneCountries: 'RU,usa,123' });
+    const errors = await validate(invalid, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.some((error) => error.property === 'spysOneCountries')).toBe(true);
+  });
 });

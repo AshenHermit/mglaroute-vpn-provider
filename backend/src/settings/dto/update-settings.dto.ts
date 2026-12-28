@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsNumber, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateSettingsDto {
@@ -76,6 +76,26 @@ export class UpdateSettingsDto {
   @IsInt()
   @Min(60)
   providerResultExpirationSeconds?: number;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  spysOneEnabled?: boolean;
+
+  @ApiPropertyOptional({ default: 'RU' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^([A-Z]{2}(,[A-Z]{2})*)?$/, {
+    message: 'spysOneCountries must be comma-separated uppercase ISO-2 codes',
+  })
+  spysOneCountries?: string;
+
+  @ApiPropertyOptional({ default: 0, minimum: 0, maximum: 5 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5)
+  spysOneXpp?: number;
 
   @ApiPropertyOptional({ default: 1800 })
   @IsOptional()

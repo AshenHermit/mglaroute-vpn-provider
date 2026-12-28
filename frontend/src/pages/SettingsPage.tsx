@@ -21,6 +21,11 @@ interface ScannerSettings {
   serviceProbeDeepEnabled: boolean;
   serviceProbeBodyBytes: number;
   serviceSuccessStatusCodes: string;
+  geonodeSyncIntervalSeconds: number;
+  providerResultExpirationSeconds: number;
+  spysOneEnabled: boolean;
+  spysOneCountries: string;
+  spysOneXpp: number;
   scanTimeoutSeconds: number;
   maxProfilesPerScan: number;
   enabled: boolean;
@@ -67,6 +72,11 @@ type SettingsForm = {
   serviceProbeDeepEnabled: boolean;
   serviceProbeBodyBytes: number;
   serviceSuccessStatusCodes: string;
+  geonodeSyncIntervalSeconds: number;
+  providerResultExpirationSeconds: number;
+  spysOneEnabled: boolean;
+  spysOneCountries: string;
+  spysOneXpp: number;
   scanTimeoutSeconds: number;
   maxProfilesPerScan: number;
   enabled: boolean;
@@ -92,6 +102,11 @@ export function SettingsPage() {
     serviceProbeDeepEnabled: true,
     serviceProbeBodyBytes: 32768,
     serviceSuccessStatusCodes: '',
+    geonodeSyncIntervalSeconds: 3600,
+    providerResultExpirationSeconds: 900,
+    spysOneEnabled: false,
+    spysOneCountries: 'RU',
+    spysOneXpp: 0,
     scanTimeoutSeconds: 1800,
     maxProfilesPerScan: 500,
     enabled: true,
@@ -127,6 +142,11 @@ export function SettingsPage() {
         serviceProbeDeepEnabled: settingsData.serviceProbeDeepEnabled !== false,
         serviceProbeBodyBytes: Number(settingsData.serviceProbeBodyBytes) || 0,
         serviceSuccessStatusCodes: settingsData.serviceSuccessStatusCodes ?? '',
+        geonodeSyncIntervalSeconds: Number(settingsData.geonodeSyncIntervalSeconds) || 3600,
+        providerResultExpirationSeconds: Number(settingsData.providerResultExpirationSeconds) || 900,
+        spysOneEnabled: settingsData.spysOneEnabled === true,
+        spysOneCountries: settingsData.spysOneCountries ?? 'RU',
+        spysOneXpp: Number(settingsData.spysOneXpp) || 0,
         scanTimeoutSeconds: Number(settingsData.scanTimeoutSeconds) || 1800,
         maxProfilesPerScan: Number(settingsData.maxProfilesPerScan) || 500,
         enabled: settingsData.enabled,
@@ -379,6 +399,80 @@ export function SettingsPage() {
                 </p>
               </div>
 
+              <div className="space-y-2">
+                <Label htmlFor="geonodeSyncIntervalSeconds">Provider sync interval (seconds)</Label>
+                <Input
+                  id="geonodeSyncIntervalSeconds"
+                  type="number"
+                  min="60"
+                  value={formData.geonodeSyncIntervalSeconds}
+                  onChange={(e) => setFormData({ ...formData, geonodeSyncIntervalSeconds: Number(e.target.value) })}
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Minimum interval between automatic GeoNode and spys.one syncs (min 60).
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="providerResultExpirationSeconds">Provider result expiration (seconds)</Label>
+                <Input
+                  id="providerResultExpirationSeconds"
+                  type="number"
+                  min="60"
+                  value={formData.providerResultExpirationSeconds}
+                  onChange={(e) => setFormData({ ...formData, providerResultExpirationSeconds: Number(e.target.value) })}
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Freshness cutoff for provider-proven server results (min 60).
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="spysOneEnabled"
+                  checked={formData.spysOneEnabled}
+                  onCheckedChange={(checked) => setFormData({ ...formData, spysOneEnabled: checked })}
+                  disabled={saving}
+                />
+                <Label htmlFor="spysOneEnabled" className="mb-0">
+                  spys.one provider source enabled
+                </Label>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="spysOneCountries">spys.one countries</Label>
+                <Input
+                  id="spysOneCountries"
+                  type="text"
+                  placeholder="RU,DE,US"
+                  value={formData.spysOneCountries}
+                  onChange={(e) => setFormData({ ...formData, spysOneCountries: e.target.value.toUpperCase() })}
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Comma-separated 2-letter uppercase country codes. Empty disables all countries.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="spysOneXpp">spys.one rows per country (xpp)</Label>
+                <Input
+                  id="spysOneXpp"
+                  type="number"
+                  min="0"
+                  max="5"
+                  step="1"
+                  value={formData.spysOneXpp}
+                  onChange={(e) => setFormData({ ...formData, spysOneXpp: Number(e.target.value) })}
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  0 = 30 rows, 1 = 100, 2 = 200, 3 = 300, 4 = 400, 5 = 500. Higher values time out more often (30s fetch timeout).
+                </p>
+              </div>
+
               <div className="flex items-center gap-2">
                 <Switch
                   id="enabled"
@@ -519,6 +613,11 @@ export function SettingsPage() {
             <strong>serviceProbeDeepEnabled:</strong> Read response bodies for service checks by default.<br />
             <strong>serviceProbeBodyBytes:</strong> Default minimum response body bytes (0-1048576).<br />
             <strong>serviceSuccessStatusCodes:</strong> Default accepted status codes; empty = any 2xx.<br />
+            <strong>geonodeSyncIntervalSeconds:</strong> Minimum interval between automatic provider syncs (GeoNode + spys.one, min 60).<br />
+            <strong>providerResultExpirationSeconds:</strong> Freshness cutoff for provider-scoped results (min 60).<br />
+            <strong>spysOneEnabled:</strong> Enable spys.one HTML proxy source alongside GeoNode.<br />
+            <strong>spysOneCountries:</strong> Comma-separated 2-letter countries fetched from spys.one (e.g. RU,DE).<br />
+            <strong>spysOneXpp:</strong> spys.one page size code 0..5 (30..500 rows per country, 30 by default).<br />
             <strong>scanTimeoutSeconds:</strong> Hard timeout for the whole scan (60-86400).<br />
             <strong>maxProfilesPerScan:</strong> Server slice checked per run; the cursor persists between runs (1-10000).<br />
             <strong>enabled:</strong> Enable/disable automatic scanning.
